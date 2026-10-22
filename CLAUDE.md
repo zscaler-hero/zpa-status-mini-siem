@@ -27,7 +27,7 @@ Target platform: **Red Hat Enterprise Linux 9/10**.
 - **Log Rotation**: logrotate handles daily rotation with 30-day retention, gzip compression, dateext naming.
 - **Session Parser** (`src/session_parser.py`): Shared module for log parsing, session consolidation, and merge logic. Streaming pipeline: `iter_log_records` is a generator (pre-filter on raw line before `json.loads`); `build_sessions` accepts any `Iterable[dict]` and keeps one slim `_SessionAcc` (`__slots__`) per `SessionID` instead of a list of raw events. Peak RAM scales with distinct sessions, not raw records. Python 3.9 compatible.
 - **Report Generator** (`src/report_generator.py`): Runs daily (via systemd timer), generates Excel (openpyxl `write_only`) + CSV (`DictWriter` stream) + JSON (per-row stream) + a small `{date}.summary.json` sidecar for the dashboard, uploads to file share, cleans up old reports.
-- **Web Dashboard** (`src/web_dashboard.py`): Flask HTTPS app with basic auth, report browsing, user search, Excel/CSV download, and an on-demand button to regenerate today's partial report (blocked after a configurable cutoff to avoid colliding with the nightly run). Reads `{date}.summary.json` sidecars for index and search; falls back to full JSON when a sidecar is absent.
+- **Web Dashboard** (`src/web_dashboard.py`): Flask HTTPS app with basic auth, security headers on every response (HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store) and Secure/HttpOnly/SameSite session cookie, report browsing, user search, Excel/CSV download, and an on-demand button to regenerate today's partial report (blocked after a configurable cutoff to avoid colliding with the nightly run). Reads `{date}.summary.json` sidecars for index and search; falls back to full JSON when a sidecar is absent.
 - **Share Upload** (`src/share_upload.py`): Uploads reports to SMB/CIFS or SCP shares (includes best-effort remote delete for selftest cleanup).
 - **Management CLI** (`src/zpa_siem_ctl.py`): Health checks, regeneration, share connectivity test, sidecar reindex, and end-to-end selftest. Installed as `zpa-siem-ctl` in `/usr/local/bin/`.
 - **App Logger** (`src/app_logger.py`): Configures Python `logging` with stdout + `/var/log/zpa-siem/app.log` (rotated daily, 30-day retention via `/etc/logrotate.d/zpa-siem-app`).
@@ -51,6 +51,7 @@ sudo bash install.sh
 
 # Manage installation
 sudo bash install.sh --configure   # Reconfigure
+sudo bash install.sh --install-cert  # Replace HTTPS cert with a CA-issued one (validated, backup kept)
 sudo bash install.sh --status      # Show status (includes app log tail)
 sudo bash install.sh --uninstall   # Remove
 
@@ -116,7 +117,7 @@ See `config/config.ini.example` for all settings with documentation.
 3. App log directory `/var/log/zpa-siem/` (0750)
 4. Firewall: open TCP/514
 5. Python venv + dependencies in `/opt/zpa-siem/` (vendored or online)
-6. HTTPS self-signed certificate for dashboard
+6. HTTPS certificate for dashboard: CA-issued (validated import) or self-signed with SAN/serverAuth
 7. systemd timer for daily report generation
 8. systemd service for web dashboard (optional)
 9. Configuration file with all settings documented

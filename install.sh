@@ -7,12 +7,13 @@
 #   - Firewall rules
 #   - Python venv + application in /opt/zpa-siem/
 #   - systemd timer for daily report generation
-#   - HTTPS self-signed certificate for web dashboard
+#   - HTTPS certificate for web dashboard (CA-issued or self-signed)
 #   - systemd service for web dashboard
 #
 # Usage:
 #   sudo bash install.sh              # Full interactive install
 #   sudo bash install.sh --configure  # Reconfigure only
+#   sudo bash install.sh --install-cert  # Replace the HTTPS certificate with a CA-issued one
 #   sudo bash install.sh --status     # Show service status
 #   sudo bash install.sh --uninstall  # Remove installation
 #
@@ -71,6 +72,113 @@ validate_schedule() {
     [[ "$schedule" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]
 }
 
+# Dashboard password policy: at least 12 characters and at least 3 of the
+# 4 character classes (lowercase, uppercase, digits, symbols).
+validate_password_strength() {
+    local pw="$1"
+    local classes=0
+    [ "${#pw}" -ge 12 ] || return 1
+    [[ "$pw" =~ [a-z] ]] && classes=$((classes + 1))
+    [[ "$pw" =~ [A-Z] ]] && classes=$((classes + 1))
+    [[ "$pw" =~ [0-9] ]] && classes=$((classes + 1))
+    [[ "$pw" =~ [^a-zA-Z0-9] ]] && classes=$((classes + 1))
+    [ "$classes" -ge 3 ]
+}
+
+# ---------- HTTPS certificate helpers ----------
+
+# Self-signed certificate with proper server extensions (SAN, keyUsage,
+# extendedKeyUsage). Still untrusted by browsers and scanners: use
+# install_ca_certificate for a certificate issued by the company CA.
+generate_self_signed_cert() {
+    local fqdn
+    fqdn=$(hostname -f 2>/dev/null || hostname)
+    local san="DNS:${fqdn},DNS:localhost"
+    local ip
+    for ip in $(hostname -I 2>/dev/null); do
+        san="${san},IP:${ip}"
+    done
+    openssl req -x509 -newkey rsa:2048 \
+        -keyout "$CERT_DIR/key.pem" \
+        -out "$CERT_DIR/cert.pem" \
+        -days 3650 -nodes \
+        -subj "/CN=${fqdn}/O=ZPA-SIEM" \
+        -addext "subjectAltName=${san}" \
+        -addext "basicConstraints=critical,CA:FALSE" \
+        -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+        -addext "extendedKeyUsage=serverAuth" 2>/dev/null
+    chmod 600 "$CERT_DIR/key.pem"
+    chmod 644 "$CERT_DIR/cert.pem"
+}
+
+cert_is_self_signed() {
+    local subject issuer
+    subject=$(openssl x509 -in "$CERT_DIR/cert.pem" -noout -subject 2>/dev/null | sed 's/^subject=//')
+    issuer=$(openssl x509 -in "$CERT_DIR/cert.pem" -noout -issuer 2>/dev/null | sed 's/^issuer=//')
+    [ -n "$subject" ] && [ "$subject" = "$issuer" ]
+}
+
+# Interactively install a certificate issued by a CA (company PKI or public).
+# Validates the files before replacing the current certificate, keeping a
+# backup of the previous pair. Returns 1 (current certificate untouched) on
+# any validation failure.
+install_ca_certificate() {
+    local cert_src key_src chain_src
+    info "Provide PEM files. The certificate file may already contain the"
+    info "intermediate CA chain; otherwise give the chain file separately."
+    read -rp "  Certificate file (PEM): " cert_src
+    read -rp "  Private key file (PEM, unencrypted): " key_src
+    read -rp "  Intermediate chain file (PEM, Enter if none): " chain_src
+
+    if [ ! -f "$cert_src" ] || ! openssl x509 -in "$cert_src" -noout 2>/dev/null; then
+        error "Not a valid PEM certificate: $cert_src"
+        return 1
+    fi
+    if [ ! -f "$key_src" ] || ! openssl pkey -in "$key_src" -noout -passin pass: 2>/dev/null; then
+        error "Not a valid unencrypted PEM private key: $key_src"
+        return 1
+    fi
+    if [ -n "$chain_src" ] && { [ ! -f "$chain_src" ] || ! openssl x509 -in "$chain_src" -noout 2>/dev/null; }; then
+        error "Not a valid PEM chain file: $chain_src"
+        return 1
+    fi
+
+    local cert_pub key_pub
+    cert_pub=$(openssl x509 -in "$cert_src" -noout -pubkey 2>/dev/null)
+    key_pub=$(openssl pkey -in "$key_src" -pubout 2>/dev/null)
+    if [ "$cert_pub" != "$key_pub" ]; then
+        error "The private key does not match the certificate."
+        return 1
+    fi
+    if ! openssl x509 -in "$cert_src" -noout -checkend 0 >/dev/null 2>&1; then
+        error "The certificate is expired."
+        return 1
+    fi
+
+    mkdir -p "$CERT_DIR"
+    if [ -f "$CERT_DIR/cert.pem" ]; then
+        local stamp
+        stamp=$(date '+%Y%m%d-%H%M%S')
+        cp -p "$CERT_DIR/cert.pem" "$CERT_DIR/cert.pem.bak-$stamp"
+        cp -p "$CERT_DIR/key.pem" "$CERT_DIR/key.pem.bak-$stamp" 2>/dev/null || true
+        info "Previous certificate backed up (*.bak-$stamp)."
+    fi
+
+    # Server certificate first, then the chain: what the TLS stack expects.
+    if [ -n "$chain_src" ]; then
+        cat "$cert_src" "$chain_src" > "$CERT_DIR/cert.pem"
+    else
+        cp "$cert_src" "$CERT_DIR/cert.pem"
+    fi
+    cp "$key_src" "$CERT_DIR/key.pem"
+    chmod 600 "$CERT_DIR/key.pem"
+    chmod 644 "$CERT_DIR/cert.pem"
+
+    success "CA certificate installed:"
+    openssl x509 -in "$CERT_DIR/cert.pem" -noout -subject -issuer -enddate 2>/dev/null | sed 's/^/    /'
+    return 0
+}
+
 # ---------- prompt helper ----------
 
 prompt() {
@@ -103,6 +211,11 @@ prompt_password() {
                 return
             fi
             warn "Password cannot be empty."
+            continue
+        fi
+        if ! validate_password_strength "$value"; then
+            warn "Password too weak: use at least 12 characters and at least 3 of"
+            warn "lowercase, uppercase, digits, symbols."
             continue
         fi
         local confirm
@@ -236,6 +349,22 @@ for section in c.sections():
         info "Syslog logs in /var/log/zpa/ and application logs in /var/log/zpa-siem/ were preserved."
         exit 0
         ;;
+    --install-cert)
+        header "ZPA Status Mini-SIEM: install HTTPS certificate"
+        if [ ! -d "$INSTALL_DIR" ]; then
+            error "No installation found in $INSTALL_DIR. Run a full install first."
+            exit 1
+        fi
+        if ! install_ca_certificate; then
+            error "Certificate not installed; the current one is unchanged."
+            exit 1
+        fi
+        if systemctl is-enabled --quiet zpa-dashboard 2>/dev/null; then
+            systemctl restart zpa-dashboard
+            success "Dashboard restarted with the new certificate."
+        fi
+        exit 0
+        ;;
     --configure)
         CONFIGURE_ONLY=true
         ;;
@@ -244,7 +373,7 @@ for section in c.sections():
         ;;
     *)
         error "Unknown option: $1"
-        echo "  Usage: sudo bash install.sh [--configure|--status|--uninstall]"
+        echo "  Usage: sudo bash install.sh [--configure|--install-cert|--status|--uninstall]"
         exit 1
         ;;
 esac
@@ -561,16 +690,24 @@ CTLEOF
     mkdir -p "$CERT_DIR"
 
     if [ -f "$CERT_DIR/cert.pem" ] && [ -f "$CERT_DIR/key.pem" ]; then
-        info "Certificates already exist — skipping generation."
+        if cert_is_self_signed; then
+            warn "The dashboard uses a self-signed certificate (flagged by vulnerability scanners)."
+            prompt_yesno USE_CA_CERT "Replace it with a CA-issued certificate now? (yes/no)" "no"
+            if [ "$USE_CA_CERT" = true ]; then
+                install_ca_certificate || warn "Keeping the current certificate. Retry later with: install.sh --install-cert"
+            fi
+        else
+            info "CA-issued certificate already installed, keeping it."
+        fi
     else
-        openssl req -x509 -newkey rsa:2048 \
-            -keyout "$CERT_DIR/key.pem" \
-            -out "$CERT_DIR/cert.pem" \
-            -days 3650 -nodes \
-            -subj "/CN=zpa-siem/O=ZPA-SIEM" 2>/dev/null
-        chmod 600 "$CERT_DIR/key.pem"
-        chmod 644 "$CERT_DIR/cert.pem"
-        success "Self-signed certificate generated (valid 10 years)."
+        prompt_yesno USE_CA_CERT "Install a CA-issued certificate (recommended)? (yes/no, no = self-signed)" "no"
+        if [ "$USE_CA_CERT" = true ] && install_ca_certificate; then
+            :
+        else
+            generate_self_signed_cert
+            success "Self-signed certificate generated (valid 10 years)."
+            info "Replace it later with: install.sh --install-cert"
+        fi
     fi
 
 fi  # end if not configure-only

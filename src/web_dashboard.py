@@ -58,8 +58,39 @@ def create_app(config_path=None):
     app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(
         minutes=config.dashboard_session_timeout or 30
     )
+    # The dashboard is served over HTTPS only: keep the session cookie off
+    # plain HTTP, away from JavaScript, and out of cross-site requests.
+    app.config["SESSION_COOKIE_SECURE"] = True
+    app.config["SESSION_COOKIE_HTTPONLY"] = True
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 
     return app
+
+
+# --- Security headers ---
+
+_SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+@app.after_request
+def set_security_headers(response):
+    """Add security headers to every response, redirects and errors included.
+
+    Vulnerability scanners probe `GET /` and follow the redirect to /login,
+    so the headers must be present on the 302 as well as on the page.
+    """
+    for name, value in _SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    # Report pages carry usernames and IPs: never keep them in browser or
+    # proxy caches.
+    if request.endpoint != "static":
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 # --- Auth ---

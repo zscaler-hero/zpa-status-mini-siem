@@ -60,14 +60,16 @@ The installer will prompt for:
 - Timezone and max client version filter
 - Syslog port and protocol
 - Report retention and filename pattern
-- Dashboard credentials
+- Dashboard credentials (password: at least 12 characters, at least 3 of lowercase, uppercase, digits, symbols)
 - File share settings (optional)
+- HTTPS certificate: a CA-issued one (recommended) or a self-signed one
 
 ### Manage
 
 ```bash
 sudo bash install.sh --status      # Show service status and config
 sudo bash install.sh --configure   # Change settings without reinstalling
+sudo bash install.sh --install-cert  # Replace the HTTPS certificate with a CA-issued one
 sudo bash install.sh --uninstall   # Remove the installation
 ```
 
@@ -175,7 +177,8 @@ sudo /opt/zpa-siem/venv/bin/python3 /opt/zpa-siem/report_generator.py --date 202
 Generated Excel and JSON reports are written to `/opt/zpa-siem/reports/` by default
 (configurable via `output_dir` in the `[reports]` section of `config.ini`). Files
 follow the pattern `zpa-report-YYYY-MM-DD.{xlsx,json,csv}` and are auto-pruned
-after `retention_days`.
+after `retention_days`. The report just generated is never pruned, so regenerating
+a day older than `retention_days` keeps its output (until the next run).
 
 ### On-demand partial report (web dashboard)
 
@@ -302,6 +305,58 @@ Two authentication modes:
 Use `zpa-siem-ctl test-share` after configuring to validate the upload before
 relying on the daily timer. The `regen` subcommand never uploads — keep using
 `test-share` for ad-hoc verification.
+
+## 🔒 Dashboard Security
+
+### HTTPS certificate
+
+By default the installer generates a **self-signed** certificate (with SAN,
+`keyUsage` and `extendedKeyUsage=serverAuth`). Browsers and vulnerability
+scanners flag any self-signed certificate (for example "Self-Signed
+Certificate", "Signature Verification Failed", "Improper Usage"): the only
+real fix is a certificate issued by a CA the clients trust, typically the
+company internal PKI.
+
+1. Request a server certificate from the CA for the dashboard FQDN (and IP, if
+   users reach it by IP): SAN must contain the names used in the URL,
+   Extended Key Usage `serverAuth`.
+2. Copy to the server the certificate, the unencrypted private key and the
+   intermediate chain, in PEM format.
+3. Run `sudo bash install.sh --install-cert` and give the three paths.
+
+The script checks that the files are valid PEM, that the key matches the
+certificate and that the certificate is not expired; only then does it replace
+`/opt/zpa-siem/certs/cert.pem` and `key.pem` (keeping a `*.bak-<timestamp>`
+copy of the previous pair) and restart the dashboard. On any error the current
+certificate is left unchanged. The same choice is offered during the full
+install.
+
+### HTTP hardening
+
+Every dashboard response, redirects and errors included, carries:
+
+| Header | Value |
+|--------|-------|
+| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` |
+| `X-Content-Type-Options` | `nosniff` |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `no-referrer` |
+| `Cache-Control` | `no-store` |
+
+The session cookie is `Secure`, `HttpOnly` and `SameSite=Lax`. The login form
+has `autocomplete="off"` on the form and on both fields. Modern browsers
+ignore it for password fields: on shared workstations disable password saving
+in the browser policy as well.
+
+Verify from any host that reaches the dashboard:
+
+```bash
+curl -skL -o /dev/null -D - https://<dashboard-host>:8443/ | grep -iE 'strict-transport|x-content-type'
+```
+
+The code changes reach an existing server with a full `sudo bash install.sh`
+run (idempotent: it keeps config, password hash and certificate);
+`--configure` alone does not copy the application files.
 
 ## 🌐 ZPA Log Stream Configuration
 

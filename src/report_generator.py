@@ -201,8 +201,14 @@ def generate_summary_sidecar(sessions: list, output_path: str,
 # --- Retention cleanup ---
 
 
-def cleanup_old_reports(output_dir: str, retention_days: int) -> None:
-    """Delete report files older than retention_days."""
+def cleanup_old_reports(output_dir: str, retention_days: int,
+                        keep_date: str = None) -> None:
+    """Delete report files older than retention_days.
+
+    Files for `keep_date` (the report just generated) are never deleted:
+    otherwise regenerating a day older than the retention window would
+    remove its own output right after writing it.
+    """
     if retention_days <= 0:
         return
     cutoff = datetime.now() - timedelta(days=retention_days)
@@ -212,7 +218,7 @@ def cleanup_old_reports(output_dir: str, retention_days: int) -> None:
         if not (filename.endswith(".xlsx") or filename.endswith(".csv") or filename.endswith(".json")):
             continue
         match = date_pattern.search(filename)
-        if not match:
+        if not match or match.group(1) == keep_date:
             continue
         try:
             file_date = datetime.strptime(match.group(1), "%Y-%m-%d")
@@ -429,7 +435,7 @@ def main():
         upload_status = "skipped"
 
     # Clean up old reports
-    cleanup_old_reports(args.output_dir, config.retention_days)
+    cleanup_old_reports(args.output_dir, config.retention_days, keep_date=report_date)
 
     log.info(
         "event=report_complete date=%s sessions=%d excel=%s csv=%s json=%s "
