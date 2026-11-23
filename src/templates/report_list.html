@@ -90,19 +90,3 @@
     {% endif %}
 </div>
 {% endblock %}
-
-{% block scripts %}
-<script>
-    (function () {
-        var form = document.getElementById('ondemand-form');
-        if (!form) return;
-        var btn = document.getElementById('ondemand-btn');
-        form.addEventListener('submit', function () {
-            if (btn) {
-                btn.disabled = true;
-                btn.textContent = 'Generating... this may take a moment';
-            }
-        });
-    })();
-</script>
-{% endblock %}

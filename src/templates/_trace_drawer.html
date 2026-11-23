@@ -1,0 +1,114 @@
+{# Log trace drawer (static skeleton, filled by static/trace.js).
+   Included by report.html and search.html when [dashboard] enable_log_trace is on.
+   Entry points: any element with data-trace-user + data-trace-date
+   (+ data-trace-sids for a report row). #}
+<div id="trace-backdrop" class="tr-backdrop" hidden></div>
+<aside id="trace-drawer" class="tr-drawer" role="dialog" aria-modal="true" aria-labelledby="trace-title" hidden>
+    <header class="tr-head">
+        <div class="tr-head-row">
+            <div class="tr-head-main">
+                <div class="tr-kicker">Log trace</div>
+                <h2 id="trace-title" class="tr-title">
+                    <span id="trace-user" class="tr-mono tr-title-user"></span>
+                    <span id="trace-date" class="tr-title-date"></span>
+                </h2>
+                <div id="trace-meta" class="tr-meta"></div>
+            </div>
+            <div class="tr-head-actions">
+                <details id="trace-export" class="tr-menu" hidden>
+                    <summary class="btn">Export</summary>
+                    <div class="tr-menu-list">
+                        <div class="tr-menu-group">Raw records, scope: <span id="trace-export-scope" class="tr-menu-scope">whole day</span></div>
+                        <!-- Excel is built server-side (openpyxl) from the cached trace; href is kept current by trace.js -->
+                        <a id="trace-export-xlsx" href="#" data-action="export" data-kind="xlsx">Excel (.xlsx) <span class="tr-menu-hint">Records, Sessions, Tracks, Merge decisions</span></a>
+                        <button type="button" data-action="export" data-kind="csv-scope">CSV <span class="tr-menu-hint">one row per raw record, with assignment and syslog line</span></button>
+                        <button type="button" data-action="export" data-kind="raw">Syslog lines (.log) <span class="tr-menu-hint">original lines only</span></button>
+                        <div class="tr-menu-group">Everything</div>
+                        <button type="button" data-action="export" data-kind="csv-filtered">CSV of the records currently listed <span id="trace-export-filtered" class="tr-menu-hint"></span></button>
+                        <button type="button" data-action="export" data-kind="json">Full trace (.json) <span class="tr-menu-hint">exact server response</span></button>
+                    </div>
+                </details>
+                <button type="button" id="trace-close" class="tr-close" data-action="close" aria-label="Close trace">&#215;</button>
+            </div>
+        </div>
+        <div id="trace-scope" class="tr-scope"></div>
+        <nav id="trace-nav" class="tr-nav" aria-label="Drawer sections">
+            <button type="button" data-action="nav" data-target="sec-timeline">Timeline</button>
+            <button type="button" data-action="nav" data-target="sec-tracks">Tracks</button>
+            <button type="button" data-action="nav" data-target="sec-merge">Merge decisions</button>
+            <button type="button" data-action="nav" data-target="sec-sessions">Sessions</button>
+            <button type="button" data-action="nav" data-target="sec-records">Records</button>
+        </nav>
+    </header>
+
+    <div id="trace-toast" class="tr-toast" role="status" aria-live="polite" hidden></div>
+    <div id="trace-body" class="tr-body">
+        <div id="trace-state" class="tr-state" hidden></div>
+
+        <div id="trace-content" hidden>
+            <section id="trace-banner" class="tr-banner" aria-live="polite"></section>
+
+            <section id="sec-timeline" class="tr-section">
+                <h3>Day timeline</h3>
+                <p class="tr-muted tr-small">One lane per rebuilt track; each bar is a SessionID. The thin bar under a lane is the span of the matching report row.</p>
+                <div id="trace-timeline" class="tr-timeline"></div>
+                <div id="trace-legend" class="tr-legend"></div>
+            </section>
+
+            <section id="sec-tracks" class="tr-section">
+                <h3 id="trace-tracks-title">Tracks: rebuilt now vs report on disk</h3>
+                <div id="trace-tracks"></div>
+            </section>
+
+            <section id="sec-merge" class="tr-section">
+                <h3>How SessionIDs were aggregated</h3>
+                <p class="tr-muted tr-small">Processing order, sorted by session start. A session joins the current chain only if the gap is within 60 s, the Trusted Network is the same, and one of these holds: same Public IP, same Private IP, or temporal overlap.</p>
+                <ol id="trace-merge" class="tr-merge"></ol>
+            </section>
+
+            <section id="sec-sessions" class="tr-section">
+                <h3>Sessions</h3>
+                <div id="trace-sessions"></div>
+            </section>
+
+            <section id="sec-records" class="tr-section">
+                <h3>Raw records</h3>
+                <div id="trace-filters" class="tr-filters">
+                    <label class="tr-filter">
+                        <span>Track</span>
+                        <select id="f-track"></select>
+                    </label>
+                    <label class="tr-filter tr-filter-check"><input type="checkbox" id="f-hide-excluded"> Hide excluded</label>
+                    <label class="tr-filter tr-filter-check"><input type="checkbox" id="f-collapse-periodic" checked> Collapse heartbeats</label>
+                    <label class="tr-filter tr-filter-check"><input type="checkbox" id="f-raw"> Show raw lines</label>
+                    <label class="tr-filter tr-filter-grow">
+                        <span>Filter</span>
+                        <input type="search" id="f-text" placeholder="IP, SessionID, city, status, record #" autocomplete="off">
+                    </label>
+                    <span id="f-sid-wrap" class="tr-filter-sid" hidden>
+                        SessionID <code id="f-sid" class="tr-mono"></code>
+                        <button type="button" class="tr-link" data-action="clear-sid">clear</button>
+                    </span>
+                    <span class="tr-filter-tools">
+                        <button type="button" class="tr-link" data-action="collapse-all">collapse all</button>
+                        <button type="button" class="tr-link" data-action="expand-all">expand all</button>
+                    </span>
+                </div>
+                <p id="f-count" class="tr-muted tr-small" aria-live="polite"></p>
+                <div class="tr-table-wrap tr-records-wrap">
+                    <table id="trace-records" class="tr-table tr-records">
+                        <thead>
+                            <tr>
+                                <th>#</th><th>Time</th><th>SessionID</th><th>Status</th>
+                                <th>Public IP</th><th>Private IP</th><th>City</th><th>Trusted</th>
+                                <th class="tr-num">Rx</th><th class="tr-num">Tx</th><th>Version</th><th>Client</th><th>Assignment</th>
+                            </tr>
+                        </thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+                <p class="tr-muted tr-small">Time is when the record was received by syslog (or LogTimestamp when the ZPA template includes it). Bytes are the cumulative counters reported by the client in each record.</p>
+            </section>
+        </div>
+    </div>
+</aside>

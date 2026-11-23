@@ -25,7 +25,9 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from session_parser import REPORT_COLUMNS, build_sessions, iter_log_records, parse_timestamp
+from session_parser import (
+    REPORT_COLUMNS, build_sessions, day_window_utc, iter_log_records, parse_timestamp,
+)
 from config import Config
 from app_logger import setup_logging, get_logger
 
@@ -139,6 +141,18 @@ def _session_to_json_row(s: dict) -> dict:
         "bytes_rx": s["Bytes Rx"],
         "bytes_tx": s["Bytes Tx"],
         "session_ids": s.get("_session_ids", []),
+        "end_date": s["End Date"],
+        "track_id": s["Track ID"],
+        "sessions": s["Sessions"],
+        "attempts": s["Attempts"],
+        "last_activity": s["Last Activity"],
+        "end_reason": s["End Reason"],
+        "parallel_to": [t for t in s["Parallel To"].split(", ") if t],
+        "stale_tunnel": s["Stale Tunnel"] == "yes",
+        "via_pse": s["Via PSE"] == "yes",
+        "probe_public_ip": s["Probe Public IP"],
+        # Present only when trim_stale_end moved Session End to Last Activity.
+        **({"logged_end": s["_logged_end"]} if s.get("_logged_end") else {}),
     }
 
 
@@ -245,6 +259,11 @@ def find_log_sources(log_dir: str, report_date: str = None) -> tuple[list[str], 
       - The rotated file from the next day's rotation, OR the active
         zpa.log (contains the rest: ~03:00 → 23:59)
 
+    Sessions authenticated on the day can end after the next rotation
+    (~03:00 of the day after): their heartbeats and DISCONNECTED are in the
+    rotated file of the day after next, which is read too when present.
+    Without it those sessions would stay "In corso" forever.
+
     We collect ALL candidate files and let the caller date-filter.
 
     Args:
@@ -261,10 +280,13 @@ def find_log_sources(log_dir: str, report_date: str = None) -> tuple[list[str], 
 
     target_fmt = target.strftime("%Y%m%d")
     next_day_fmt = (target + timedelta(days=1)).strftime("%Y%m%d")
+    after_next_fmt = (target + timedelta(days=2)).strftime("%Y%m%d")
 
     # Rotated file from the day after target (contains bulk of target day)
     # and rotated file from target day (contains early morning of target)
     candidates = [
+        f"zpa.log-{after_next_fmt}",
+        f"zpa.log-{after_next_fmt}.gz",
         f"zpa.log-{next_day_fmt}",
         f"zpa.log-{next_day_fmt}.gz",
         f"zpa.log-{target_fmt}",
@@ -277,11 +299,11 @@ def find_log_sources(log_dir: str, report_date: str = None) -> tuple[list[str], 
         if os.path.exists(path):
             found.append(path)
 
-    # Include the active log only if target date is recent (today or yesterday)
-    # — for older dates the active log cannot contain relevant data
-    today = datetime.now().strftime("%Y-%m-%d")
-    yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-    if report_date in (today, yesterday):
+    # Include the active log only if target date is recent: it holds the
+    # records since the last rotation, i.e. the tail of today, yesterday and
+    # (for sessions still open after ~03:00) the day before yesterday.
+    recent = {(datetime.now() - timedelta(days=n)).strftime("%Y-%m-%d") for n in range(3)}
+    if report_date in recent:
         active = os.path.join(log_dir, "zpa.log")
         if os.path.exists(active):
             found.append(active)
@@ -351,9 +373,7 @@ def main():
     # json.loads, drop out-of-window timestamps without materialising any
     # intermediate list. Peak RAM is dominated by the per-SID accumulator
     # state in build_sessions, not by the raw record count.
-    day_start = datetime(*(int(x) for x in report_date.split("-")), tzinfo=tz) \
-        .astimezone(ZoneInfo("UTC"))
-    day_end = day_start + timedelta(days=1)
+    day_start, day_end = day_window_utc(report_date, tz)
 
     def _date_filtered_records():
         for lp in log_paths:
@@ -371,7 +391,8 @@ def main():
     max_ver = config.max_client_version
     if max_ver > 0:
         log.info("  Version filter: major <= %d", max_ver)
-    sessions = build_sessions(_date_filtered_records(), tz, max_client_version=max_ver)
+    sessions = build_sessions(_date_filtered_records(), tz, max_client_version=max_ver,
+                              trim_stale_end=config.trim_stale_end)
     log.info("  User sessions (after filtering): %d", len(sessions))
 
     if not sessions:

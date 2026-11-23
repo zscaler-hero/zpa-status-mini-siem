@@ -2,7 +2,9 @@
 
 Golden CSV/JSON/XLSX in tests/golden/ were produced by the pre-refactor code
 on the fixture tests/fixtures/sample_small.log (~2000 zapp lines extracted
-from a real ZPA syslog file). Any change to the parsing/session pipeline
+from a real ZPA syslog file), then regenerated when the reading-aid columns
+(End Date ... Probe Public IP) were appended: the original 17 columns were
+verified identical row by row before the regeneration. Any change to the parsing/session pipeline
 must keep these outputs identical (CSV byte-for-byte, JSON dict-equal,
 XLSX values identical).
 """
@@ -21,6 +23,7 @@ from openpyxl import load_workbook
 from zoneinfo import ZoneInfo
 
 from session_parser import (
+    LEGACY_REPORT_COLUMNS,
     REPORT_COLUMNS,
     _SessionAcc,
     build_sessions,
@@ -168,8 +171,15 @@ def _dummy_first_rec():
 
 
 def test_report_columns_unchanged():
-    """REPORT_COLUMNS is part of the output contract — guard against accidental drift."""
-    assert REPORT_COLUMNS == [
+    """REPORT_COLUMNS is part of the output contract: the original columns stay
+    first and in order (customers load the CSV by position), new ones are only
+    appended."""
+    assert REPORT_COLUMNS[:len(LEGACY_REPORT_COLUMNS)] == LEGACY_REPORT_COLUMNS
+    assert REPORT_COLUMNS[len(LEGACY_REPORT_COLUMNS):] == [
+        "End Date", "Track ID", "Sessions", "Attempts", "Last Activity",
+        "End Reason", "Parallel To", "Stale Tunnel", "Via PSE", "Probe Public IP",
+    ]
+    assert LEGACY_REPORT_COLUMNS == [
         "Username", "Date", "Session Start", "Session End", "Duration",
         "Main Public IP", "Other Public IPs", "Main Private IP", "Other Private IPs",
         "City", "Country", "Device", "Platform", "Client Version",

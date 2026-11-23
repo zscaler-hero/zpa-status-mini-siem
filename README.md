@@ -36,12 +36,14 @@ Organizations using Zscaler Private Access need visibility into user session act
 
 | Component | Description |
 |-----------|-------------|
-| **rsyslog** | Receives ZPA syslog on TCP/514, writes to `/var/log/zpa/` |
+| **rsyslog** | Receives ZPA syslog on TCP/514, writes to `/var/log/zpa/` (enabled at boot by the installer) |
 | **logrotate** | Daily rotation, 30-day retention, gzip compression |
 | **report_generator.py** | Streams logs (line-by-line, pre-filter before `json.loads`), consolidates sessions via per-SID accumulators, writes Excel/JSON/CSV + a small `.summary.json` sidecar for the dashboard |
 | **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search, download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files |
 | **share_upload.py** | Uploads reports to SMB/CIFS or SCP shares |
-| **zpa_siem_ctl.py** | Management CLI: health checks, report regeneration, share upload test |
+| **zpa_siem_ctl.py** | Management CLI: health checks, report regeneration, share upload test, debug commands (`rawlog`, `explain`, `stats`, `ingest`, `logfiles`) |
+| **debug_tools.py** | Read-only raw log helpers behind the CLI debug commands |
+| **log_trace.py** | Rebuilds a user's day from the raw logs and maps every record to its report row (dashboard "Log trace" drawer) |
 | **install.sh** | Interactive installer for RHEL 9/10 |
 
 ## 🚀 Quick Start
@@ -238,6 +240,114 @@ event=report_complete date=2026-04-09 sessions=4390 excel=zpa-report-2026-04-09.
   csv=... json=... upload=ok|failed|skipped|disabled duration_ms=14921
 ```
 
+## 🔍 Debugging and verifying the aggregation
+
+Each report row ("track") is built from many raw ZPA records: ZPA emits a
+periodic `AUTHENTICATED` record for every live SessionID and rotates
+SessionIDs during a connection, and the report merges them (see
+[Session Processing Logic](#-session-processing-logic)). These tools show, for
+any row, which raw records produced it and why SessionIDs were merged,
+split or discarded. They are read-only on the raw logs.
+
+Two things to know before reading raw records:
+
+- **Time zone.** The `Timestamp*` fields in the payload are UTC; every tool
+  converts them to the configured timezone, so times match the report.
+- **Record time.** Many ZPA log templates (including the one in production)
+  have no `LogTimestamp` field. The tools then use the syslog receive time
+  written by rsyslog in front of each line (server local time).
+
+### Log trace drawer (web dashboard)
+
+On the report page and in search results:
+
+- the **Trace** button on a row opens a side drawer focused on that track;
+- clicking a **username** opens the same drawer for the user's whole day.
+
+The drawer scans the raw logs of that day on demand (a few seconds; one scan
+at a time, results cached) and shows:
+
+| Section | What it tells you |
+|---------|-------------------|
+| Reconciliation banner | Whether the rows rebuilt now from the raw logs match the report on disk. A typical difference: the report was generated at 00:05 while a session was still open ("In corso") and its `DISCONNECTED` arrived later. Regenerate with `zpa-siem-ctl regen DATE` |
+| Day timeline | One lane per track, one bar per SessionID; excluded SessionIDs in a muted lane |
+| Merge decisions | For every SessionID, in processing order: joined track N (same Public IP / same Private IP / overlap on the same device / attempt burst) or started a new track (gap > 60s, Trusted Network changed, no IP in common, overlap from another device, open track on another network or device) |
+| Tracks: Activity | Last activity, end reason (timeout chips in amber), stale tunnel, attempts, via PSE, probe egress IP, parallel tracks |
+| Sessions | Every SessionID with its verdict (kept, auth probe < 5s, excluded ClientType, version filter, belongs to another day) |
+| Records | Every raw record with the track it contributed to, or why it was excluded; records whose payload repeats an earlier one of the same SessionID are flagged as repeats; the original syslog line is one click away |
+
+Exports (from the drawer, for the selected track or the whole day): raw
+records as Excel (sheets Records, Sessions, Tracks, Merge decisions; every
+record keeps its original syslog line) and CSV, original lines as `.log`,
+full trace as JSON. Values coming from the logs are always written as text,
+never as spreadsheet formulas.
+
+Notes:
+
+- Only dates whose raw logs are still on the server can be traced
+  (logrotate keeps 30 days; reports are kept longer). For older dates the
+  drawer shows only the report rows, flagged as no longer verifiable.
+- Records received after the report was generated are marked **late**: the
+  nightly run could not see them, which explains most mismatches.
+- The rebuild uses the same files and code as `report_generator.py`, so a
+  "match" means the report is reproducible from the logs.
+- Every access is written to the application log (`event=trace_view`).
+- Disable it with `[dashboard] enable_log_trace = false`.
+
+### CLI debug commands
+
+```bash
+# Raw records of a user in a time window (local time), one line per SessionID
+# with the report verdict. Default view hides non-zapp clients (--all-clients).
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com \
+     --from "2026-10-16 13:00" --to "2026-10-16 18:00"
+
+# Every record under each SessionID (status, IPs, bytes)
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16 --records
+
+# Original syslog lines (pipe-friendly), or saved to a file with its sha256
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16 --raw | less
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16 \
+     --out /root/evidence/m.rossi-20261016.log
+
+# Evidence: copy the source log files and append their hashes to SHA256SUMS
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16 \
+     --preserve /root/evidence-20261016
+
+# A single SessionID (from the drawer or the report JSON)
+sudo zpa-siem-ctl rawlog --session-id 5rKx8fav+3xHanfVzAka --date 2026-10-16
+
+# Rebuild a user's rows for a day: which SessionIDs form each row, which were
+# dropped and why, and whether the report on disk matches
+sudo zpa-siem-ctl explain --user m.rossi@example.com --date 2026-10-16
+
+# Same trace as the dashboard drawer, as Excel (Records with the original
+# syslog line, Sessions, Tracks, Merge decisions) or JSON
+sudo zpa-siem-ctl explain --user m.rossi@example.com --date 2026-10-16 \
+     --xlsx /root/evidence/m.rossi-20261016.xlsx
+sudo zpa-siem-ctl explain --user m.rossi@example.com --date 2026-10-16 --json > trace.json
+
+# Volume of a day: client types, statuses, users, records per hour.
+# Hours without any record are flagged as GAP (syslog outage?).
+sudo zpa-siem-ctl stats --date 2026-10-16
+
+# Is syslog arriving right now? rsyslog, listener, connected senders,
+# age of the last record, log growth over 5 seconds, free disk space
+sudo zpa-siem-ctl ingest
+
+# Raw log files, the day each one covers and when logrotate will delete it
+sudo zpa-siem-ctl logfiles
+```
+
+Exit codes: `rawlog` returns 2 when nothing matches; `explain` returns 3 when
+the report on disk differs from the rebuilt rows; `stats` and `ingest` return
+1 when they find a gap or a failed check, so they can be used in scripts.
+
+**Raw logs expire after 30 days.** If a row may become a matter of dispute,
+preserve the source files with `rawlog --preserve` before `logfiles` shows
+them as expiring.
+
 ## 🛠️ Development Setup
 
 ```bash
@@ -266,7 +376,7 @@ See `config/config.ini.example` for all options with documentation.
 
 | Section | Key Settings |
 |---------|-------------|
-| `general` | timezone, max_client_version |
+| `general` | timezone, max_client_version, trim_stale_end |
 | `syslog` | port, protocol |
 | `logging` | log_dir, log_file (application log, default `/var/log/zpa-siem/app.log`) |
 | `reports` | output_dir (default `/opt/zpa-siem/reports`), schedule, retention_days, filename_pattern |
@@ -418,6 +528,19 @@ Events are grouped by `SessionID`. Each group becomes a **candidate session**.
 Candidates with duration `< 5 seconds` are discarded as authentication probes
 (short reconnect attempts that never carry user traffic).
 
+Candidates that pass the 5 s filter but carry only the AUTHENTICATED and
+DISCONNECTED records (no 240 s heartbeat), last under 240 s and received
+under 50 KB are kept and flagged as **connection attempts**: a client that
+authenticates and loses the tunnel within seconds, typically a laptop in
+standby or on an unstable Wi-Fi, retrying every minute for hours.
+
+The raw files read for a day D are `zpa.log-D` (00:00 to ~03:00),
+`zpa.log-(D+1)` (~03:00 to 23:59) and, when present, `zpa.log-(D+2)`: a
+session authenticated on D and still open at the ~03:00 rotation has its
+DISCONNECTED there. The nightly run (00:05 of D+1) cannot see it yet, so a
+session still open at midnight stays `In corso` until the day is regenerated
+(`zpa-siem-ctl regen D --force`).
+
 ### Stage 2: Merge rules
 
 Candidate sessions are sorted by `(Username, Date, Session Start)` and walked
@@ -436,10 +559,47 @@ AND **at least one** of these reasons holds:
 |---|---|
 | **Same uplink** | `next.PublicIP` matches a `PublicIP` already in the chain. The original case: ZPA rotated the SessionID without changing the network path. |
 | **Same client interface** | `next.PrivateIP` matches a `PrivateIP` already in the chain. Typical of a Public Service Edge ↔ Private Service Edge transition: the client's local interface is unchanged, but the egress path was rebound to a different connector. |
-| **Temporal overlap** | `next.start < max(chain.end)`. ZPA keeps the previous tunnel "alive" for some seconds after a network change, so old and new tunnels coexist briefly; the user is already on the new one. |
+| **Temporal overlap** | `next.start < max(chain.end)` on the **same Device**. ZPA keeps the previous tunnel "alive" after a network change, so old and new tunnels coexist; the user is already on the new one. An overlap from another device is a concurrent access and is never merged (`device_changed`). |
 
 If the gap exceeds 60 seconds, no merge regardless of IP commonality. If
 `TrustedNetworksNames` changes, no merge regardless of timing.
+
+Two more rules:
+
+- **Open track** (`In corso`, no DISCONNECTED yet): there is no gap to
+  measure, the next candidate is concurrent. It joins the open track only on
+  the same Device, same Trusted Network and same Public or Private IP (two
+  parallel tunnels of one device on one uplink); never on overlap alone.
+  Without this rule two tunnels opened in the same second and both still
+  open at report time produced two rows identical but for the bytes.
+- **Attempt burst**: a connection attempt joins a row made only of attempts
+  when it comes from the same Public or Private IP, same Trusted Network,
+  within 20 minutes (`attempt_burst`). Hours of flapping become one row with
+  its `Attempts` count instead of dozens of rows. A real session never
+  absorbs attempts beyond the normal 60 s rules.
+
+### Stage 2b: Reading aids (nothing is merged here)
+
+After the merge, every row gets columns that explain it, appended after the
+original 17 so that loaders reading by position keep working:
+
+| Column | Meaning |
+|---|---|
+| `End Date` | Date of `Session End` (differs from `Date` when the row ends after midnight). Empty while `In corso`. |
+| `Track ID` | First SessionID of the row. Unique per report row (each SessionID belongs to exactly one row) and stable across regenerations: use it as the row key when loading the report into a database. |
+| `Sessions` / `Attempts` | SessionIDs merged into the row, and how many of them are connection attempts. |
+| `Last Activity` | Last time the row's `Bytes Rx` grew (heartbeat or DISCONNECTED time). `Bytes Tx` grows by ~4 KB per heartbeat even towards a dead client, so it is not used. |
+| `End Reason` | `disconnect`; `disconnect (idle N min)` when nothing was received for at least one heartbeat before the end; `timeout (idle N min)` when nothing was received for 10+ minutes, i.e. the broker closed a dead tunnel (dead-peer timeout, ~16 min) and `Session End` overstates the real activity; `attempts`; `in corso`. |
+| `Parallel To` | Track IDs of the same user's rows overlapping in time. |
+| `Stale Tunnel` | `yes` on a timed-out row that overlaps a row started **after** its last activity: the old tunnel was waiting for the timeout while the user already worked on the new one (typical after a network change, e.g. home to office). Two overlapping rows that both keep receiving data are **not** stale: that is a real concurrent access and is left visible. |
+| `Via PSE` | `yes` when the row's Private Service Edge leg was seen: ZPA logs it as a parallel SessionID with the Service Edge version (e.g. `26.x`), dropped by `max_client_version` but used here as a "reached through the PSE" marker. |
+| `Probe Public IP` | For PSE rows (whose `PublicIP` is the client's LAN address, so no public IP and no City): the egress Public IP of the sub-5 s probe that precedes the session on the same Private IP. Its City/Country fill the row's empty `City`/`Country`. |
+
+A stale row ends at its `Last Activity` instead of the logged DISCONNECTED
+(`trim_stale_end = true` in `[general]`, the default): the overlap with the
+newer row disappears and the duration reflects real activity. The JSON keeps
+the logged value in `logged_end`. Set `trim_stale_end = false` to show the
+end exactly as ZPA logged it.
 
 ### Stage 3: Field rendering
 
@@ -589,6 +749,42 @@ no public-class IP exists. The Public IP columns stay empty, the activity
 is documented through the Private IP. `City`/`Country` are typically empty
 because ZPA's geolocation only resolves public IPs.
 
+#### Example G: Two parallel tunnels still open (Open track)
+
+```
+SID-G1: 13:22:33 -> (open)   pub 203.0.113.10   priv 192.168.0.54   untrusted
+SID-G2: 13:22:33 -> (open)   pub 203.0.113.10   priv 192.168.0.54   untrusted
+```
+
+Both started in the same second and neither has a DISCONNECTED when the
+report runs. Same device, uplink and Trusted Network: **one row**, `In corso`,
+`Sessions = 2`, bytes summed. A third open SessionID from another network or
+device would stay a separate row (`chain_in_progress`).
+
+#### Example H: Connection attempts (Attempt burst)
+
+```
+SID-H1..H224: 03:45 -> 09:50   one every ~60 s, 5-30 s each, 2 records, ~24 KB Rx
+SID-H225:     14:11 -> 21:21   heartbeats, 18.9 MB Rx
+```
+
+Before: one row per attempt that outlived the 5 s probe filter (75 rows for
+that day). After: `03:45 -> 10:08  Attempts = 223` plus the real session.
+
+#### Example I: Network change (Stale Tunnel)
+
+```
+SID-I1: 13:46 -> 15:00   home 203.0.113.10 / 192.168.1.20    untrusted   last Rx 14:46
+SID-I2: 14:47 -> 18:14   LAN  10.20.30.40                     Trusted
+```
+
+Different Trusted Network: two rows (correct, the location changed). The
+overlap 14:47-15:00 is not real activity: SID-I1 received nothing after
+14:46 and was closed by the broker 14 minutes later. Row I1 gets
+`End Reason = timeout (idle 14 min)`, `Stale Tunnel = yes`,
+`Parallel To = SID-I2`, and with the default `trim_stale_end = true` it ends
+at 14:46 (`logged_end` 15:00 in the JSON).
+
 #### Example F: Mixed-egress workday (multiple uplinks consolidated)
 
 A user moves between buildings during the day. Pre-merge candidate sessions:
@@ -621,15 +817,22 @@ merged with the Private side.
 
 ### Report fields
 
-The Excel and CSV reports have 17 columns:
+The Excel and CSV reports have 27 columns. The original 17, unchanged and in
+the same order:
 
 `Username`, `Date`, `Session Start`, `Session End`, `Duration`,
 `Main Public IP`, `Other Public IPs`, `Main Private IP`, `Other Private IPs`,
 `City`, `Country`, `Device`, `Platform`, `Client Version`, `Trusted Network`,
-`Bytes Rx`, `Bytes Tx`.
+`Bytes Rx`, `Bytes Tx`,
 
-The JSON report has the same fields (lowercase / underscore naming) plus
-`session_ids` (array of raw SessionIDs that contributed to the row).
+followed by the reading aids (see Stage 2b): `End Date`, `Track ID`,
+`Sessions`, `Attempts`, `Last Activity`, `End Reason`, `Parallel To`,
+`Stale Tunnel`, `Via PSE`, `Probe Public IP`.
+
+The JSON report has the same fields (lowercase / underscore naming; booleans
+for `stale_tunnel` and `via_pse`, a list for `parallel_to`) plus
+`session_ids` (array of raw SessionIDs that contributed to the row) and, only
+when `trim_stale_end` shortened the row, `logged_end`.
 
 ## 📦 Distribution
 
@@ -648,7 +851,11 @@ This creates a self-contained zip that can be installed on air-gapped servers wi
 | Anything looks off | `sudo zpa-siem-ctl selftest` | Single command that exercises the whole pipeline — start here |
 | Dashboard won't start | `journalctl -u zpa-dashboard -n 30` | Check Python errors in log |
 | No logs arriving | `ss -tlnp \| grep 514` | Verify rsyslog is listening |
-| Empty reports | `cat /var/log/zpa/zpa.log` | Confirm log data is flowing |
+| No logs arriving | `sudo zpa-siem-ctl ingest` | rsyslog, listener, connected senders, age of the last record |
+| Empty reports | `sudo zpa-siem-ctl stats --date YYYY-MM-DD` | Records per hour; GAP marks hours with no data |
+| A report row looks wrong | Dashboard **Trace** button, or `sudo zpa-siem-ctl explain --user U --date D` | Shows the SessionIDs behind the row and why they were merged or dropped |
+| Need the raw evidence | `sudo zpa-siem-ctl rawlog --user U --date D --out FILE --preserve DIR` | Do it before `zpa-siem-ctl logfiles` shows the day as expiring |
+| Drawer says "raw logs no longer available" | `sudo zpa-siem-ctl logfiles` | The day is older than logrotate retention (30 days) |
 | Report not generated | `tail -100 /var/log/zpa-siem/app.log` or `journalctl -u zpa-report.service --since yesterday` | Check for errors, then `zpa-siem-ctl regen YYYY-MM-DD` |
 | Missing days | `sudo zpa-siem-ctl health` | Shows gaps, then `zpa-siem-ctl regen --all` |
 | Wrong timezone in reports | `cat /opt/zpa-siem/config.ini` | Update timezone, regenerate |
@@ -669,7 +876,14 @@ sudo zpa-siem-ctl health
 
 # Generate with verbose output
 sudo /opt/zpa-siem/venv/bin/python3 /opt/zpa-siem/report_generator.py --log-file /var/log/zpa/zpa.log
+
+# Explain one user's rows, or look at the raw records behind them
+sudo zpa-siem-ctl explain --user m.rossi@example.com --date 2026-10-16
+sudo zpa-siem-ctl rawlog --user m.rossi@example.com --date 2026-10-16 --records
 ```
+
+See [Debugging and verifying the aggregation](#-debugging-and-verifying-the-aggregation)
+for the full set of debug commands and the dashboard log trace.
 
 ## 🤝 Contributing
 

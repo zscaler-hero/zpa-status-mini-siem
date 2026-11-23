@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{% block title %}ZPA Mini-SIEM{% endblock %}</title>
+    {% block head %}{% endblock %}
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f5f6fa; color: #2c3e50; }
@@ -15,8 +16,9 @@
         h1 { font-size: 1.5rem; margin-bottom: 1rem; color: #2f5496; }
         .card { background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); padding: 1.5rem; margin-bottom: 1.5rem; }
         table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-        th { background: #2f5496; color: #fff; padding: 0.6rem 0.8rem; text-align: left; position: sticky; top: 0; cursor: pointer; }
-        th:hover { background: #1e3a6e; }
+        th { background: #2f5496; color: #fff; padding: 0.6rem 0.8rem; text-align: left; position: sticky; top: 0; }
+        th.sort-header { cursor: pointer; }
+        th.sort-header:hover { background: #1e3a6e; }
         td { padding: 0.5rem 0.8rem; border-bottom: 1px solid #e8e8e8; }
         tr:hover { background: #f0f4ff; }
         tr.active { background: #e2efda; }
@@ -34,6 +36,8 @@
         .flash { padding: 0.8rem 1rem; margin-bottom: 1rem; border-radius: 4px; }
         .flash.error { background: #fde8e8; color: #c0392b; border: 1px solid #f5c6cb; }
         .overflow-x { overflow-x: auto; }
+        .tag-stale { display: inline-block; padding: 0 0.35rem; border-radius: 3px; background: #fff3cd; color: #8a5a00; font-size: 0.75rem; }
+        .tag-muted { display: block; color: #777; font-size: 0.75rem; }
         .ondemand { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
         .ondemand-info { display: flex; flex-direction: column; gap: 0.2rem; }
         .ondemand-form button[disabled], .ondemand-blocked button[disabled] { background: #95a5a6; cursor: not-allowed; }
@@ -57,6 +61,7 @@
         {% endfor %}
         {% block content %}{% endblock %}
     </div>
+    <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>

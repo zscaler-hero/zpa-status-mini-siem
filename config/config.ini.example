@@ -13,6 +13,13 @@ timezone = UTC
 # Ignore logs from clients with major version above this value (0 = no filter)
 # Useful to filter out VM noise (e.g., version 25.x) while keeping real clients (e.g., 4.x)
 max_client_version = 10
+# Stale tunnels: after a network change the old tunnel stays open until the
+# broker's dead-peer timeout (~16 min, longer on some Private Service Edges),
+# so its row overlaps the new one ("Stale Tunnel" = yes). true (default) ends
+# the row at its Last Activity, the real end of the user's activity (the
+# logged end stays in the JSON report as logged_end); false keeps the logged
+# DISCONNECTED as Session End.
+trim_stale_end = true
 
 [syslog]
 # Syslog reception port (typically 514)
@@ -58,6 +65,13 @@ enable_on_demand = true
 # Cutoff time (HH:MM, local timezone) after which on-demand generation is
 # blocked. Prevents collisions with the midnight cron run.
 on_demand_cutoff = 23:45
+# Enable the raw-log drawer ("Logs" buttons) on report and search pages
+# (true/false). It shows, for a user and a day, every raw ZPA record that
+# produced each report row and why SessionIDs were merged or excluded.
+# Scans the raw logs on demand (one scan at a time, a few seconds each);
+# only dates still within logrotate retention (30 days) can be traced.
+# Every access is written to the application log (event=trace_view).
+enable_log_trace = true
 
 [share]
 # Enable or disable automatic report upload to a file share (true/false)

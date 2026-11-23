@@ -7,12 +7,25 @@ Commands:
     test-share    Upload a file to the configured share to validate connectivity
     selftest      End-to-end production smoke test (no side effects)
 
+Debug / forensics (read-only on the raw logs, see debug_tools.py):
+    rawlog        Raw ZPA records of a user or SessionID in a time window
+    explain       Show how a user's report rows are built from raw SessionIDs
+    stats         Per-day volumes, hourly histogram and ingestion gaps
+    ingest        Live syslog reception check (rsyslog, listener, freshness)
+    logfiles      Raw log inventory with expected deletion date
+
 Usage:
     zpa-siem-ctl health [--days N]
     zpa-siem-ctl regen YYYY-MM-DD
     zpa-siem-ctl regen --all [--force]
     zpa-siem-ctl test-share [--file PATH]
     zpa-siem-ctl selftest [--date YYYY-MM-DD] [--skip-share]
+    zpa-siem-ctl rawlog --user USER (--date D | --from "D HH:MM" [--to "D HH:MM"])
+                        [--session-id SID] [--records] [--raw] [--out FILE] [--preserve DIR]
+    zpa-siem-ctl explain --user USER --date YYYY-MM-DD [--json] [--xlsx FILE]
+    zpa-siem-ctl stats --date YYYY-MM-DD [--top N]
+    zpa-siem-ctl ingest [--max-age MIN] [--sample SEC]
+    zpa-siem-ctl logfiles [--warn-days N]
 """
 
 import argparse
@@ -553,6 +566,58 @@ def main():
     selftest_p.add_argument("--skip-share", action="store_true",
                             help="Skip the share connectivity check even if enabled")
 
+    # rawlog
+    rawlog_p = sub.add_parser(
+        "rawlog",
+        help="Raw ZPA records of a user/SessionID in a time window (local time)",
+    )
+    rawlog_p.add_argument("--user", default=None, help="Username (case-insensitive exact match)")
+    rawlog_p.add_argument("--session-id", action="append", default=None,
+                          help="Restrict to a SessionID (repeatable)")
+    rawlog_p.add_argument("--date", default=None, help="Whole local day YYYY-MM-DD")
+    rawlog_p.add_argument("--from", dest="time_from", default=None,
+                          help="Window start, local time: 'YYYY-MM-DD HH:MM[:SS]'")
+    rawlog_p.add_argument("--to", dest="time_to", default=None,
+                          help="Window end, local time (default: end of the --from day)")
+    rawlog_p.add_argument("--all-clients", action="store_true",
+                          help="Also show non-zapp client types (excluded from the report)")
+    rawlog_p.add_argument("--records", action="store_true",
+                          help="List every record under each SessionID")
+    rawlog_p.add_argument("--raw", action="store_true",
+                          help="Print the original syslog lines instead of the table")
+    rawlog_p.add_argument("--out", default=None, help="Write the original syslog lines to FILE")
+    rawlog_p.add_argument("--preserve", default=None, metavar="DIR",
+                          help="Copy the source log files to DIR and append SHA256SUMS")
+
+    # explain
+    explain_p = sub.add_parser(
+        "explain",
+        help="Rebuild a user's report rows for a day and show which SessionIDs form each row",
+    )
+    explain_p.add_argument("--user", required=True, help="Username (case-insensitive)")
+    explain_p.add_argument("--date", required=True, help="Report date YYYY-MM-DD")
+    explain_p.add_argument("--json", action="store_true",
+                           help="Machine-readable output (diff it across code versions)")
+    explain_p.add_argument("--xlsx", default=None, metavar="FILE",
+                           help="Also write the trace as Excel (Records, Sessions, Tracks, Merge decisions)")
+
+    # stats
+    stats_p = sub.add_parser("stats", help="Per-day volumes, hourly histogram and gaps")
+    stats_p.add_argument("--date", required=True, help="Date YYYY-MM-DD")
+    stats_p.add_argument("--top", type=int, default=10, help="Top N users by SessionIDs (default 10)")
+
+    # ingest
+    ingest_p = sub.add_parser("ingest", help="Live syslog reception check")
+    ingest_p.add_argument("--max-age", type=int, default=15,
+                          help="Max age in minutes of the last ZPA record (default 15)")
+    ingest_p.add_argument("--sample", type=int, default=5,
+                          help="Seconds to watch the active log grow (0 = skip, default 5)")
+
+    # logfiles
+    logfiles_p = sub.add_parser("logfiles", help="Raw log inventory with expected deletion date")
+    logfiles_p.add_argument("--warn-days", type=int, default=5,
+                            help="Warn when a file is deleted within N days (default 5)")
+
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
@@ -571,6 +636,17 @@ def main():
         return cmd_reindex(args, config)
     elif args.command == "selftest":
         return cmd_selftest(args, config)
+
+    # Debug commands live in their own module to keep this file focused.
+    import debug_tools
+    handler = {
+        "rawlog": debug_tools.cmd_rawlog,
+        "explain": debug_tools.cmd_explain,
+        "stats": debug_tools.cmd_stats,
+        "ingest": debug_tools.cmd_ingest,
+        "logfiles": debug_tools.cmd_logfiles,
+    }[args.command]
+    return handler(args, config)
 
 
 if __name__ == "__main__":

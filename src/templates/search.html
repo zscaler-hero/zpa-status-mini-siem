@@ -17,24 +17,28 @@
     </p>
     {% if results %}
     <div class="overflow-x">
-    <table>
+    <table class="sortable">
         <thead>
             <tr>
                 <th>Username</th><th>Date</th><th>Start</th><th>End</th><th>Duration</th>
+                <th title="Last time the row received data">Last Activity</th><th>End Reason</th>
                 <th>Main Public IP</th><th>City</th><th>Country</th>
                 <th>Device</th><th>Platform</th><th>Version</th>
                 <th>Trusted Net</th><th>Rx</th><th>Tx</th>
+                {% if trace_enabled %}<th class="th-trace" data-nosort title="Raw ZPA records behind this row">Logs</th>{% endif %}
             </tr>
         </thead>
         <tbody>
             {% for s in results %}
             <tr{% if s.session_end == "In corso" %} class="active"{% endif %}>
-                <td>{{ s.username }}</td>
+                <td>{% if trace_enabled %}<button type="button" class="trace-user-link" data-trace-user="{{ s.username }}" data-trace-date="{{ s.date }}" title="Trace the whole day {{ s.date }} for this user">{{ s.username }}</button>{% else %}{{ s.username }}{% endif %}</td>
                 <td><a href="/report/{{ s.date }}">{{ s.date }}</a></td>
                 <td>{{ s.session_start }}</td><td>{{ s.session_end }}</td><td>{{ s.duration }}</td>
-                <td>{{ s.main_public_ip }}</td><td>{{ s.city }}</td><td>{{ s.country }}</td>
+                <td>{{ s.last_activity or "" }}</td><td>{{ s.end_reason or "" }}{% if s.stale_tunnel %} <span class="tag-stale">stale</span>{% endif %}</td>
+                <td>{{ s.main_public_ip }}{% if not s.main_public_ip and s.probe_public_ip %}<span class="tag-muted">{{ s.probe_public_ip }} (probe)</span>{% endif %}</td><td>{{ s.city }}</td><td>{{ s.country }}</td>
                 <td>{{ s.device }}</td><td>{{ s.platform }}</td><td>{{ s.client_version }}</td>
                 <td>{{ s.trusted_network }}</td><td>{{ s.bytes_rx }}</td><td>{{ s.bytes_tx }}</td>
+                {% if trace_enabled %}<td><button type="button" class="btn btn-sm trace-btn" data-trace-user="{{ s.username }}" data-trace-date="{{ s.date }}" data-trace-sids="{{ (s.session_ids or [])|join(',') }}" title="Show the raw records behind this row">Trace</button></td>{% endif %}
             </tr>
             {% endfor %}
         </tbody>
@@ -45,4 +49,7 @@
     {% endif %}
 </div>
 {% endif %}
+{% if trace_enabled and results %}{% include "_trace_drawer.html" %}{% endif %}
 {% endblock %}
+{% block head %}{% if trace_enabled %}<link rel="stylesheet" href="{{ url_for('static', filename='trace.css') }}">{% endif %}{% endblock %}
+{% block scripts %}{% if trace_enabled %}<script src="{{ url_for('static', filename='trace.js') }}"></script>{% endif %}{% endblock %}

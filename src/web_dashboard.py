@@ -26,6 +26,7 @@ import bcrypt
 from flask import (
     Flask,
     flash,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -74,6 +75,14 @@ _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "no-referrer",
+    # Scripts only from our own static files: raw log values rendered by the
+    # trace drawer are attacker-influenced (Hostname, City...), so inline
+    # script execution is forbidden. Inline style attributes stay allowed.
+    "Content-Security-Policy": (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+        "frame-ancestors 'none'; form-action 'self'"
+    ),
 }
 
 
@@ -91,6 +100,12 @@ def set_security_headers(response):
     if request.endpoint != "static":
         response.headers.setdefault("Cache-Control", "no-store")
     return response
+
+
+@app.context_processor
+def inject_feature_flags():
+    config = app.config.get("ZPA_CONFIG")
+    return {"trace_enabled": bool(config and config.dashboard_enable_log_trace)}
 
 
 # --- Auth ---
@@ -186,9 +201,12 @@ def _on_demand_block_reason(config) -> str | None:
 def _load_json_report(date_str):
     """Load a JSON report file. Returns dict or None."""
     reports_dir = _get_reports_dir()
-    # Find the JSON file matching this date
-    for filename in os.listdir(reports_dir):
-        if filename.endswith(".json") and date_str in filename:
+    # Find the full JSON report for this date. The *.summary.json sidecar
+    # matches the same name pattern but has no sessions, and listdir order
+    # is arbitrary, so it must be skipped explicitly.
+    for filename in sorted(os.listdir(reports_dir)):
+        if (filename.endswith(".json") and not filename.endswith(".summary.json")
+                and date_str in filename):
             path = os.path.join(reports_dir, filename)
             with open(path) as f:
                 return json.load(f)
@@ -463,6 +481,88 @@ def _download_report(date, ext):
     label = "CSV" if ext == ".csv" else "Excel"
     flash(f"{label} file not found for {date}.")
     return redirect(url_for("index"))
+
+
+_DATE_ONLY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _trace_request(date):
+    """Validate a trace request and run (or reuse) the scan.
+
+    Returns (trace, None) or (None, error_response).
+    """
+    config = app.config["ZPA_CONFIG"]
+    if not config.dashboard_enable_log_trace:
+        return None, (jsonify(error="disabled",
+                              message="The log trace is disabled in config.ini."), 403)
+    user = request.args.get("user", "").strip()
+    # Printable only: the value is written to app.log (no forged log lines).
+    if (not _DATE_ONLY_RE.match(date) or not user or len(user) > 256
+            or not user.isprintable()):
+        return None, (jsonify(error="bad_request", message="Invalid date or user."), 400)
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        return None, (jsonify(error="bad_request", message="Invalid date."), 400)
+
+    # Lazy import: keeps dashboard startup independent from the trace code.
+    import log_trace
+
+    log.info("event=trace_view date=%s user=%s client=%s path=%s",
+             date, user, request.remote_addr, request.path)
+    try:
+        data = log_trace.get_trace(config, date, user)
+    except log_trace.TraceUnavailable as exc:
+        return None, (jsonify(error="raw_unavailable", message=str(exc)), 404)
+    except log_trace.TraceBusy as exc:
+        resp = jsonify(error="busy", message=str(exc))
+        resp.status_code = 503
+        resp.headers["Retry-After"] = "5"
+        return None, resp
+    except Exception:  # details stay in app.log; the drawer gets an id to quote
+        request_id = secrets.token_hex(4)
+        log.exception("event=trace_failed date=%s user=%s request_id=%s",
+                      date, user, request_id)
+        return None, (jsonify(error="failed", request_id=request_id,
+                              message="The trace could not be built."), 500)
+    log.info("event=trace_done date=%s user=%s records=%d scan_ms=%d cached=%s",
+             date, user, len(data["records"]), data["scan_ms"], data["cached"])
+    return data, None
+
+
+@app.route("/report/<date>/trace")
+@login_required
+def trace(date):
+    """JSON: every raw record of a user on `date` and the report row it built.
+
+    Backs the log trace drawer. Scans the raw syslog files on demand (single
+    flight, cached), so it only works while logrotate still keeps that day.
+    """
+    data, err = _trace_request(date)
+    return err if err is not None else jsonify(data)
+
+
+@app.route("/report/<date>/trace.xlsx")
+@login_required
+def trace_xlsx(date):
+    """Excel export of the trace (Records, Sessions, Tracks, Merge decisions),
+    for the whole day or one track (?track=N)."""
+    data, err = _trace_request(date)
+    if err is not None:
+        return err
+    import io
+    import log_trace
+
+    track = request.args.get("track", "")
+    track_n = int(track) if track.isdigit() else None
+    body = log_trace.trace_to_xlsx(data, track_n)
+    safe_user = re.sub(r"[^A-Za-z0-9._@-]", "_", data["user"])[:80]
+    scope = f"-track{track_n}" if track_n is not None else ""
+    return send_file(
+        io.BytesIO(body), as_attachment=True,
+        download_name=f"zpa-trace-{date}-{safe_user}{scope}.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
 
 
 @app.route("/search")

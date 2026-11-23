@@ -14,6 +14,7 @@ DEFAULTS = {
     "general": {
         "timezone": "UTC",
         "max_client_version": "10",
+        "trim_stale_end": "true",
     },
     "syslog": {
         "port": "514",
@@ -34,6 +35,7 @@ DEFAULTS = {
         "session_timeout": "30",
         "enable_on_demand": "true",
         "on_demand_cutoff": "23:45",
+        "enable_log_trace": "true",
     },
     "logging": {
         "log_dir": "/var/log/zpa-siem",
@@ -96,6 +98,12 @@ class Config:
     @property
     def max_client_version(self) -> int:
         return self._getint("general", "max_client_version")
+
+    @property
+    def trim_stale_end(self) -> bool:
+        """End a stale tunnel row at its Last Activity instead of the logged
+        DISCONNECTED (the JSON keeps the logged end in `logged_end`)."""
+        return self._getbool("general", "trim_stale_end")
 
     # --- syslog ---
     @property
@@ -166,6 +174,11 @@ class Config:
         """HH:MM cutoff (local timezone). After this, on-demand is blocked
         to avoid colliding with the midnight cron run."""
         return self._get("dashboard", "on_demand_cutoff")
+
+    @property
+    def dashboard_enable_log_trace(self) -> bool:
+        """Show the log trace drawer ("Trace" buttons) on report and search pages."""
+        return self._getbool("dashboard", "enable_log_trace")
 
     # --- share ---
     @property

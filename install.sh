@@ -394,6 +394,7 @@ fi
 
 EXISTING_GENERAL_TIMEZONE="UTC"
 EXISTING_GENERAL_MAX_CLIENT_VERSION="10"
+EXISTING_GENERAL_TRIM_STALE_END="true"
 EXISTING_SYSLOG_PORT="514"
 EXISTING_SYSLOG_PROTOCOL="tcp"
 EXISTING_REPORTS_SCHEDULE="06:00"
@@ -589,8 +590,11 @@ if [ "$CONFIGURE_ONLY" = false ]; then
     cp "$SCRIPT_DIR/config/rsyslog-zpa.conf" /etc/rsyslog.d/10-zpa.conf
     chmod 644 /etc/rsyslog.d/10-zpa.conf
 
+    # Enabled explicitly: syslog reception must survive a reboot even if the
+    # image ships rsyslog disabled.
+    systemctl enable --quiet rsyslog
     systemctl restart rsyslog
-    success "rsyslog configured and restarted."
+    success "rsyslog configured, enabled at boot and restarted."
 
     # ---------- 2. logrotate ----------
 
@@ -661,7 +665,7 @@ if [ "$CONFIGURE_ONLY" = false ]; then
     fi
 
     # Copy application files
-    for pyfile in report_generator.py session_parser.py config.py share_upload.py web_dashboard.py zpa_siem_ctl.py app_logger.py; do
+    for pyfile in report_generator.py session_parser.py config.py share_upload.py web_dashboard.py zpa_siem_ctl.py app_logger.py debug_tools.py log_trace.py; do
         if [ -f "$SCRIPT_DIR/src/$pyfile" ]; then
             cp "$SCRIPT_DIR/src/$pyfile" "$INSTALL_DIR/$pyfile"
         fi
@@ -671,6 +675,12 @@ if [ "$CONFIGURE_ONLY" = false ]; then
     if [ -d "$SCRIPT_DIR/src/templates" ]; then
         rm -rf "$INSTALL_DIR/templates"
         cp -r "$SCRIPT_DIR/src/templates" "$INSTALL_DIR/templates"
+    fi
+
+    # Copy static assets (dashboard CSS/JS, served by Flask from ./static)
+    if [ -d "$SCRIPT_DIR/src/static" ]; then
+        rm -rf "$INSTALL_DIR/static"
+        cp -r "$SCRIPT_DIR/src/static" "$INSTALL_DIR/static"
     fi
 
     success "Application files installed to $INSTALL_DIR."
@@ -762,6 +772,13 @@ timezone = $CFG_TIMEZONE
 # Ignore logs from clients with major version above this value (0 = no filter)
 # Useful to filter out VM noise (e.g., version 25.x) while keeping real clients (e.g., 4.x)
 max_client_version = $CFG_MAX_CLIENT_VERSION
+# Stale tunnels: after a network change the old tunnel stays open until the
+# broker's dead-peer timeout (~16 min, longer on some Private Service Edges),
+# so its row overlaps the new one ("Stale Tunnel" = yes). true (default) ends
+# the row at its Last Activity, the real end of the user's activity (the
+# logged end stays in the JSON report as logged_end); false keeps the logged
+# DISCONNECTED as Session End.
+trim_stale_end = $EXISTING_GENERAL_TRIM_STALE_END
 
 [syslog]
 # Syslog reception port
