@@ -422,3 +422,20 @@ def test_staleness(tmp_path):
         sf.accept_file(str(p), "import", cfg, now=t0)
     assert sf.staleness(cfg, now=t0 + timedelta(days=3))["state"] == "ok"
     assert sf.staleness(cfg, now=t0 + timedelta(days=8))["state"] == "stale"
+
+
+def test_rollback_refused_when_invalid_under_current_mapping(tmp_path):
+    cfg = _cfg(tmp_path)
+    p = tmp_path / "v.csv"
+    with sf.StateLock(cfg):
+        p.write_bytes(_good(10))
+        sf.accept_file(str(p), "import", cfg, now=datetime(2026, 11, 1, tzinfo=cfg.timezone))
+        old = hashlib.sha256(p.read_bytes()).hexdigest()
+        p.write_bytes(_good(11))
+        sf.accept_file(str(p), "import", cfg, now=datetime(2026, 11, 2, tzinfo=cfg.timezone))
+    before = _sha_current(cfg)
+    cfg._parser.set("sites", "min_sites", "50")
+    with sf.StateLock(cfg):
+        res = sf.rollback(cfg, old[:8])
+    assert (res["outcome"], res["reason"]) == ("rejected", "too_few_sites")
+    assert _sha_current(cfg) == before

@@ -354,6 +354,8 @@ def sites():
         status=status,
         catalog=catalog,
         catalog_error=err if err != "missing" else "",
+        history=site_cli.sf.history(config),
+        config_retention=config.sites_archive_retention_days,
         quality=quality,
         quality_counts=[(c, site_cli.QUALITY_LABELS.get(c, c), counts[c])
                         for c in site_catalog.QUALITY_CATEGORIES if counts.get(c)],

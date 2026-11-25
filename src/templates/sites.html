@@ -86,4 +86,18 @@
     <p class="empty">No fetch or import recorded yet.</p>
     {% endif %}
 </div>
+{% if history %}
+<div class="card">
+    <h2>Versions</h2>
+    <p class="muted small">Archived catalogs (kept {{ config_retention }} days). Restore one on the server with <code>zpa-siem-ctl sites rollback VERSION</code>.</p>
+    <table>
+        <thead><tr><th>Version</th><th>Accepted</th><th>Size</th><th></th></tr></thead>
+        <tbody>
+            {% for v in history %}
+            <tr><td><code>{{ v.version }}</code></td><td>{{ v.at.strftime("%Y-%m-%d %H:%M") }}</td><td>{{ v.size }}</td><td>{% if v.current %}<span class="tag-site tag-site-matched">current</span>{% endif %}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
 {% endblock %}

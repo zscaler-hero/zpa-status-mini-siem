@@ -65,6 +65,7 @@ def test_sites_page_and_banner(app_env):
     code, html = _get(client, "/sites")
     assert "Data quality" in html and "ambiguous_network" in html
     assert "accepted" in html and "download" not in html.lower()
+    assert "Versions" in html and "current</span>" in html
     _, html = _get(client, "/")
     assert "No site catalog loaded yet" not in html
 
