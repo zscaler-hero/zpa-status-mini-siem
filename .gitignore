@@ -27,6 +27,12 @@ logs/*.gz
 logs/*.export
 *.export
 
+# Site enrichment: the real customer network catalog (and its history,
+# SFTP key, known_hosts) must never be committed. Only the synthetic
+# samples/network-sites.example.csv is tracked.
+sites/
+Network*.csv
+
 # Generated reports
 reports/*.xlsx
 reports/*.json

@@ -102,3 +102,78 @@ scp_username =
 # (requires the sshpass package, available via EPEL on RHEL).
 # Leave empty to use SSH key authentication (recommended for production).
 scp_password =
+
+[sites]
+# Site enrichment: add Site, Site Type, Site City, Site Region, Site Match and
+# Other Sites to every report row, looked up by the row's private IP in the
+# customer network catalog (a CSV export, one row per site). Disabled = the
+# reports keep exactly their previous columns and bytes.
+enabled = false
+# State directory: current.csv (accepted catalog), status.json, archive/,
+# known_hosts, incoming/
+sites_dir = /opt/zpa-siem/sites
+# --- SFTP source (fetched daily by zpa-sites-fetch.timer) ---
+sftp_host =
+sftp_port = 22
+sftp_username =
+# Exact remote file, or the directory searched with sftp_remote_pattern
+sftp_remote_path =
+# Optional file name pattern (e.g. Network*.csv): the newest match is used
+sftp_remote_pattern =
+# key (recommended) or password (needs the sshpass package)
+sftp_auth = key
+sftp_key_file = /opt/zpa-siem/sites/id_sites
+sftp_password =
+# pinned: only the host key with sftp_host_key_fingerprint (SHA256:...) is
+# trusted. tofu: the first key seen is trusted; a later change fails the fetch.
+sftp_host_key_mode = pinned
+sftp_host_key_fingerprint =
+# Seconds per SFTP operation (each sftp call times out after twice this)
+sftp_timeout = 60
+# Daily fetch time (HH:MM, local); keep it before the 00:05 report
+fetch_schedule = 23:30
+# Connection and transfer errors are retried this many times, this many
+# seconds apart. Validation failures are never retried.
+fetch_retries = 3
+fetch_retry_delay_seconds = 300
+# Larger files are refused before and after download
+max_file_mb = 20
+# --- File format and column mapping (columns matched by header name,
+#     case-insensitive; order does not matter) ---
+encoding = cp1252
+# , ; or tab
+delimiter = ,
+# Every IPv4 network (a.b.c.d/nn) found in these columns belongs to the site;
+# words around it (LAN, WiFi...) are labels
+col_networks = u_classe_indirizzamento_filiale, u_classe_filiale
+col_site_name = u_denominazione
+# First non-empty column wins
+col_site_type = u_sede_filiale_recapito, u_tipologia_filiale
+col_status = u_status
+col_city = u_comune
+col_region = u_regione_geografica
+col_address = u_indirizzo
+col_gateway = u_default_gateway
+col_mask = u_subnet_mask
+# Also use the subnet of default gateway + mask (true/false)
+use_gateway_subnet = true
+# Rows whose status is one of these (case-insensitive) are loaded
+active_status_values = Attiva
+# Networks wider than this prefix are discarded (catches values cut short,
+# e.g. /23 truncated to /2)
+min_prefix_length = 16
+# Display names for site types (source:Display, compared case-insensitively)
+site_type_map = filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM, polo affari:Polo Affari
+# The lookup runs only for rows with a Trusted Network. When set, only these
+# Trusted Network names enable it (comma separated); empty = any.
+trusted_networks =
+# --- Acceptance and history ---
+# A new file is rejected with fewer usable sites than min_sites, or when it
+# loses more than max_drop_pct % of the current sites (the current one stays)
+min_sites = 50
+max_drop_pct = 30
+# health, selftest and the dashboard warn when the last good fetch is older
+max_age_days = 7
+# Archived catalog versions are kept this many days (the newest older one
+# and the current one are always kept)
+archive_retention_days = 30

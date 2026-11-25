@@ -30,6 +30,9 @@ Organizations using Zscaler Private Access need visibility into user session act
                                         (download)      (dashboard)     (SMB/SCP)
 
 [Web Dashboard] <--HTTPS--> [Flask app] --> reads JSON reports
+
+Optional site enrichment:
+[customer SFTP] --(daily timer, sftp)--> /opt/zpa-siem/sites/current.csv --> Site columns in the report
 ```
 
 ### Components
@@ -44,6 +47,9 @@ Organizations using Zscaler Private Access need visibility into user session act
 | **zpa_siem_ctl.py** | Management CLI: health checks, report regeneration, share upload test, debug commands (`rawlog`, `explain`, `stats`, `ingest`, `logfiles`) |
 | **debug_tools.py** | Read-only raw log helpers behind the CLI debug commands |
 | **log_trace.py** | Rebuilds a user's day from the raw logs and maps every record to its report row (dashboard "Log trace" drawer) |
+| **site_catalog.py** | Optional site enrichment: parses the customer network catalog by header name, corrects or discards broken networks (data-quality report), longest-prefix lookup |
+| **site_enrichment.py** | Adds the Site columns to the consolidated report rows |
+| **site_fetch.py** / **site_cli.py** | Daily SFTP fetch with validation before replacement, history and rollback; `zpa-siem-ctl sites ...` commands |
 | **install.sh** | Interactive installer for RHEL 9/10 |
 
 ## 🚀 Quick Start
@@ -382,6 +388,7 @@ See `config/config.ini.example` for all options with documentation.
 | `reports` | output_dir (default `/opt/zpa-siem/reports`), schedule, retention_days, filename_pattern |
 | `dashboard` | enabled, port, username, password_hash, session_timeout, enable_on_demand, on_demand_cutoff |
 | `share` | enabled, method (smb/scp), credentials |
+| `sites` | enabled, SFTP source and host key, column mapping, acceptance thresholds (see [Site enrichment](#-site-enrichment)) |
 
 ### Version Filter
 
@@ -415,6 +422,119 @@ Two authentication modes:
 Use `zpa-siem-ctl test-share` after configuring to validate the upload before
 relying on the daily timer. The `regen` subcommand never uploads — keep using
 `test-share` for ad-hoc verification.
+
+## 🏢 Site enrichment
+
+Optional (disabled by default). When enabled, every report row gets six more
+columns telling **from which customer site** the user connected:
+
+| Column | Content |
+|--------|---------|
+| `Site` | Site name; for an ambiguous match all candidates joined with ` / ` |
+| `Site Type` | Normalized type (Filiale, Sede, ATM, Recapito...) |
+| `Site City`, `Site Region` | From the catalog (empty when ambiguous candidates differ) |
+| `Site Match` | `matched`, `ambiguous`, `no_match`, `no_private_ip`, `not_trusted`, `catalog_unavailable` |
+| `Other Sites` | Sites of the row's other private IPs (rows that merged sessions from several sites) |
+
+The site comes from the customer **network catalog**, a CSV export with one
+row per site (name, type, status, city, region, networks, default gateway and
+mask), fetched daily via SFTP. Disabled means the reports keep exactly the
+previous columns, byte for byte.
+
+### How the site is found
+
+1. Only rows with a **Trusted Network** are looked up (on an untrusted network
+   the private IP is a home or hotel LAN): otherwise `not_trusted`. With
+   `trusted_networks` set, only those names enable the lookup.
+2. The row's `Main Private IP` is matched against every network of every
+   active site, **longest prefix wins** (a /27 beats the /21 around it).
+   Networks listed in the catalog and the subnet derived from default
+   gateway + mask have the same priority.
+3. When the most specific network belongs to several sites the row is
+   `ambiguous` and lists every candidate: no hidden tie-break.
+
+The catalog is read **by column name** (order and case do not matter; see
+`col_*` in `config.ini`). Each network cell may hold several networks with
+labels (`10.1.1.0/24 LAN, 10.1.2.0/24 WiFi`). Broken values are corrected when
+the intent is clear (spaces inside, host bits set, gateway and mask swapped)
+or discarded (truncated, octet above 255, no prefix, prefix shorter than
+`min_prefix_length`). Rows of the same site are merged. Everything corrected
+or discarded is listed in the **data-quality report**.
+
+### Setup
+
+```bash
+sudo bash install.sh --configure    # "Site Enrichment" block (full install on first deploy)
+```
+
+The installer asks for the SFTP host, user, remote file (or directory +
+pattern, newest match wins), authentication and host key check:
+
+- **Key** (recommended): the installer can generate an ed25519 key pair and
+  prints the public key to send to the SFTP server owner.
+- **Password**: stored in `config.ini` (mode 0600), passed to `sftp` only via
+  the `SSHPASS` environment variable (`sshpass -e`); never on a command line
+  or in a log.
+- **pinned** host key (recommended): paste the `SHA256:...` fingerprint
+  supplied by the server owner. Pressing Enter on an empty value scans the
+  server and shows the offered keys, so they can be compared. Only a key with
+  that fingerprint is ever trusted. **tofu** trusts the first key seen and
+  fails if it changes later.
+
+First load and checks:
+
+```bash
+sudo zpa-siem-ctl sites test-connection    # connect, authenticate, see the remote file
+sudo zpa-siem-ctl sites fetch              # download, validate, make current
+sudo zpa-siem-ctl sites status
+sudo zpa-siem-ctl sites lookup 10.1.2.3 --trusted "Corporate"   # which site, which network
+```
+
+To try it without SFTP, import a file by hand. A synthetic example is in
+`samples/network-sites.example.csv` (25 sites, all the quirks above):
+
+```bash
+sudo zpa-siem-ctl sites validate samples/network-sites.example.csv   # read-only
+sudo zpa-siem-ctl sites import /path/to/catalog.csv
+```
+
+### Daily fetch and safety
+
+`zpa-sites-fetch.timer` runs at `fetch_schedule` (default 23:30, before the
+00:05 report). A downloaded file becomes current **only if** it decodes, has
+every required column, has at least `min_sites` usable sites and does not lose
+more than `max_drop_pct` % of the current sites. Otherwise it is rejected and
+the previous catalog stays in use; the attempt and its reason are recorded.
+Connection errors are retried (`fetch_retries` x `fetch_retry_delay_seconds`).
+If no catalog can be loaded at report time the report is still produced, with
+`Site Match = catalog_unavailable`.
+
+The catalog stays on the server: it is never uploaded to the share nor
+offered for download by the dashboard.
+
+### Commands
+
+```bash
+sudo zpa-siem-ctl sites status [--json]          # current catalog, age, last attempts
+sudo zpa-siem-ctl sites quality [--category C]   # data-quality report (fix these at the source)
+sudo zpa-siem-ctl sites fetch [--dry-run] [--no-retry]
+sudo zpa-siem-ctl sites history                  # archived versions
+sudo zpa-siem-ctl sites rollback 20261118        # re-validate an archived version and make it current
+```
+
+Exit codes: 0 ok, 1 failed or rejected, 2 usage error, 3 feature disabled.
+`zpa-siem-ctl health` and `selftest` include the catalog (missing, older than
+`max_age_days`, last attempt rejected). Archived versions are kept
+`archive_retention_days` (default 30, like the raw logs, so a regenerated old
+day can be explained); regenerating a day always uses the current catalog.
+
+### Dashboard
+
+- **Sites** page: catalog state and age, counts, data-quality report with
+  filters, last update attempts. The home page shows a banner when the
+  catalog is missing, stale or the last update was rejected.
+- Report page: Site columns plus a filter by site and by match outcome.
+- Search: **by site** (any part of the name; main or other sites).
 
 ## 🔒 Dashboard Security
 
@@ -834,6 +954,12 @@ for `stale_tunnel` and `via_pse`, a list for `parallel_to`) plus
 `session_ids` (array of raw SessionIDs that contributed to the row) and, only
 when `trim_stale_end` shortened the row, `logged_end`.
 
+With [site enrichment](#-site-enrichment) enabled, six columns follow:
+`Site`, `Site Type`, `Site City`, `Site Region`, `Site Match`, `Other Sites`
+(JSON: `site`, `site_type`, `site_city`, `site_region`, `site_match`,
+`other_sites` as a list, plus `site_candidates`, the list of names behind an
+ambiguous `site`).
+
 ## 📦 Distribution
 
 Build a distributable zip with vendored dependencies:
@@ -864,6 +990,11 @@ This creates a self-contained zip that can be installed on air-gapped servers wi
 | `sshpass: command not found` | SCP password mode without sshpass | `sudo dnf install epel-release && sudo dnf install sshpass`, or re-run `install.sh --configure` |
 | On-demand button disabled / "Paused" | Time past `[dashboard] on_demand_cutoff` (default `23:45`) or `enable_on_demand = false` | Wait for the midnight report, or change the cutoff/flag in `config.ini` |
 | On-demand "already in progress" | Another generation holds the lock | Wait for the in-flight run (or the scheduled job) to finish, then reload |
+| Site columns empty, `catalog_unavailable` | `sudo zpa-siem-ctl sites status` | No catalog yet or it no longer parses: `sites fetch`, or `sites validate <sites_dir>/current.csv` after a mapping change |
+| Catalog update rejected | Dashboard **Sites** page or `sites status` | The reason is recorded (`missing_column`, `too_few_sites`, `sites_dropped`...); the previous catalog is still used |
+| Fetch fails with `host_key_mismatch` / `host_key_changed` | `sudo zpa-siem-ctl sites test-connection` | The SFTP server key is not the pinned one: confirm the new fingerprint with its owner, then `install.sh --configure` |
+| Fetch fails with `auth_failed` | Same | Wrong password, or the public key is not authorized on the SFTP server |
+| A row has the wrong site | `sudo zpa-siem-ctl sites lookup IP --trusted NAME` | Shows the winning network; check `sites quality` for the catalog entry |
 
 ### Debug a report manually
 
