@@ -345,3 +345,9 @@ def test_parse_and_lookup_speed(cfg):
     for ip in ips:
         sc.resolve_ip(catalog, ip)
     assert time.perf_counter() - t < 1.0
+
+
+def test_trusted_gate_name_with_comma():
+    assert sc.trusted_gate("Rome, HQ", ["Rome, HQ"])
+    assert sc.trusted_gate("Corp, Guest", ["guest"])
+    assert not sc.trusted_gate("Corp", ["Guest"])

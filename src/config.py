@@ -354,11 +354,11 @@ class Config:
 
     @property
     def sites_fetch_retries(self) -> int:
-        return max(0, self._sites_int("fetch_retries"))
+        return min(10, max(0, self._sites_int("fetch_retries")))
 
     @property
     def sites_fetch_retry_delay(self) -> int:
-        return max(0, self._sites_int("fetch_retry_delay_seconds"))
+        return min(1800, max(0, self._sites_int("fetch_retry_delay_seconds")))
 
     @property
     def sites_sftp_auth(self) -> str:
@@ -383,7 +383,8 @@ class Config:
 
     @property
     def sites_sftp_timeout(self) -> int:
-        return self._sites_int("sftp_timeout")
+        # Bounded so the worst-case retry budget fits the systemd unit timeout.
+        return min(300, max(5, self._sites_int("sftp_timeout")))
 
     @property
     def sites_fetch_schedule(self) -> str:

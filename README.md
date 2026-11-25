@@ -519,7 +519,9 @@ If no catalog can be loaded at report time the report is still produced, with
 The catalog stays on the server: it is never uploaded to the share nor
 offered for download by the dashboard. Catalog values are treated as
 untrusted text: control characters are stripped, Excel cells are always
-written as text, and in the CSV a value starting with `=`, `+`, `-` or `@`
+written as text (for every column, also with the feature disabled: a
+device name starting with `=` was a formula before; displayed values do
+not change), and in the CSV a value starting with `=`, `+`, `-` or `@`
 gets a leading `'` so spreadsheet programs never run it as a formula.
 An invalid `[sites]` value never stops the nightly report: the rows get
 `catalog_unavailable` and `health`, `selftest` and `sites status` name the
@@ -536,8 +538,9 @@ sudo zpa-siem-ctl sites rollback 20261118        # re-validate an archived versi
 ```
 
 Exit codes: 0 ok, 1 failed or rejected, 2 usage error, 3 feature disabled.
-`zpa-siem-ctl health` and `selftest` include the catalog (missing, older than
-`max_age_days`, last attempt rejected). Archived versions are kept
+`zpa-siem-ctl health` and `selftest` include the catalog (missing, no successful
+check for `max_age_days`, last attempt rejected, unusable with the current
+settings) and say since when its content is unchanged. Archived versions are kept
 `archive_retention_days` (default 30, like the raw logs, so a regenerated old
 day can be explained); regenerating a day always uses the current catalog.
 

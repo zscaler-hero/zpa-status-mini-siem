@@ -234,7 +234,7 @@ def test_pattern_picks_newest(tmp_path, fake):
                      "-rw-r--r-- 1 u g 88 Nov 18 23:30 /out/Net-1.csv\n")
     sf.ensure_dirs(cfg)
     assert sf.remote_stat(cfg) == ("/out/Net-2.csv", 99)
-    assert f.calls[-1]["input"] == '-ls -lt "/out/Net*.csv"\n'
+    assert f.calls[-1]["input"] == '-ls -lnt "/out/Net*.csv"\n'
 
 
 def test_no_match_is_remote_not_found(tmp_path, fake):
@@ -543,3 +543,57 @@ def test_download_killed_when_server_lies_about_size(tmp_path, fake):
     assert (res["outcome"], res["reason"]) == ("rejected", "too_large")
     assert not os.listdir(tmp_path / "sites" / "incoming")
     assert f.calls[-1]["input"].startswith("get")
+
+
+def test_listing_uses_client_formatted_long_names(tmp_path, fake):
+    cfg = _cfg(tmp_path)
+    f = fake(data=_good())
+    sf.remote_stat(cfg)
+    assert f.calls[-1]["input"].startswith('-ls -ln "/out/catalog.csv"')
+
+
+def test_known_host_of_another_host_triggers_rescan(tmp_path, fake):
+    cfg = _cfg(tmp_path)
+    (tmp_path / "sites").mkdir(exist_ok=True)
+    (tmp_path / "sites" / "known_hosts").write_text(f"[old.example.test]:2222 ssh-ed25519 {KEY_ED}\n")
+    f = fake()
+    assert sf.ensure_known_hosts(cfg) == "ssh-ed25519"
+    assert any(c["argv"][0] == "ssh-keyscan" for c in f.calls)
+    assert (tmp_path / "sites" / "known_hosts").read_text().startswith("[sftp.example.test]:2222 ")
+
+
+def test_unchanged_file_revalidated_with_current_settings(tmp_path):
+    cfg = _cfg(tmp_path)
+    p = tmp_path / "v.csv"
+    p.write_bytes(_good(10))
+    with sf.StateLock(cfg):
+        assert sf.accept_file(str(p), "import", cfg)["outcome"] == "accepted"
+        cfg._parser.set("sites", "min_sites", "50")
+        res = sf.accept_file(str(p), "import", cfg)
+    assert (res["outcome"], res["reason"]) == ("rejected", "too_few_sites")
+
+
+def test_fetch_records_local_io_error(tmp_path, fake, monkeypatch):
+    cfg = _cfg(tmp_path)
+    fake(data=_good())
+
+    def boom(cfg):
+        raise OSError(30, "Read-only file system")
+    monkeypatch.setattr(sf, "ensure_known_hosts", boom)
+    with sf.StateLock(cfg):
+        res = sf.fetch(cfg, retry=False)
+    assert (res["outcome"], res["reason"]) == ("failed", "io_error")
+    assert sf.read_status(cfg)["attempts"][0]["reason"] == "io_error"
+
+
+def test_connection_closed_alone_is_not_retried(tmp_path):
+    cfg = _cfg(tmp_path)
+    err = sf._classify(255, "Connection closed by 192.0.2.1 port 22", cfg)
+    assert err.reason == "connect_failed" and not err.transient
+    err = sf._classify(255, "kex_exchange_identification: Connection closed by remote host", cfg)
+    assert err.transient
+
+
+def test_retry_settings_bounded(tmp_path):
+    cfg = _cfg(tmp_path, fetch_retries="99", sftp_timeout="9999", fetch_retry_delay_seconds="99999")
+    assert (cfg.sites_fetch_retries, cfg.sites_sftp_timeout, cfg.sites_fetch_retry_delay) == (10, 300, 1800)

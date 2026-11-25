@@ -174,7 +174,9 @@ trusted_networks =
 # loses more than max_drop_pct % of the current sites (the current one stays)
 min_sites = 50
 max_drop_pct = 30
-# health, selftest and the dashboard warn when the last good fetch is older
+# health, selftest and the dashboard warn when no fetch or import has
+# succeeded (file changed or unchanged) for this many days. An unchanged
+# file still counts: `sites status` shows since when the content is the same.
 max_age_days = 7
 # Archived catalog versions are kept this many days (the newest older one
 # and the current one are always kept)

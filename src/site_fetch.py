@@ -336,8 +336,16 @@ def _key_lines(text: str) -> List[Tuple[str, str, str]]:
     return out
 
 
-def _matching_key(lines, pin: str) -> Optional[Tuple[str, str, str]]:
+def _host_label(cfg) -> str:
+    """Host column as ssh writes it in known_hosts."""
+    host, port = cfg.sites_sftp_host, cfg.sites_sftp_port
+    return host if port == 22 else f"[{host}]:{port}"
+
+
+def _matching_key(lines, pin: str, host: Optional[str] = None) -> Optional[Tuple[str, str, str]]:
     for entry in lines:
+        if host is not None and host not in entry[0].split(","):
+            continue
         try:
             if key_fingerprint(entry[2]) == pin:
                 return entry
@@ -376,7 +384,7 @@ def ensure_known_hosts(cfg) -> Optional[str]:
     kh = _path(cfg, KNOWN_HOSTS)
     try:
         with open(kh) as f:
-            found = _matching_key(_key_lines(f.read()), pin)
+            found = _matching_key(_key_lines(f.read()), pin, _host_label(cfg))
         if found:
             return found[1]
     except OSError:
@@ -400,10 +408,11 @@ def ensure_known_hosts(cfg) -> Optional[str]:
 # --- Remote operations -----------------------------------------------------------------
 
 
+# "Connection closed" alone is also what a server prints when it drops a
+# disabled account, so it is transient only during the key exchange.
 _TRANSIENT_HINTS = ("connection refused", "connection timed out", "timed out",
                     "could not resolve", "no route to host", "network is unreachable",
-                    "connection closed", "connection reset", "broken pipe",
-                    "kex_exchange_identification")
+                    "connection reset", "broken pipe", "kex_exchange_identification")
 
 
 def _classify(code: int, stderr: str, cfg) -> FetchError:
@@ -423,6 +432,9 @@ def _classify(code: int, stderr: str, cfg) -> FetchError:
         return FetchError("remote_permission", detail)
     if any(h in low for h in _TRANSIENT_HINTS):
         return FetchError("connect_failed", detail, transient=True)
+    if "connection closed" in low:
+        return FetchError("connect_failed", detail + " (closed by the server: account or "
+                          "access rule?)")
     if "no such file" in low or "not found" in low:
         return FetchError("remote_not_found", detail)
     return FetchError("transfer_failed", detail or f"sftp exit code {code}", transient=True)
@@ -462,10 +474,10 @@ def remote_stat(cfg, host_key_type: Optional[str] = None) -> Tuple[str, int]:
     pattern = cfg.sites_sftp_remote_pattern
     if pattern:
         target = base.rstrip("/") + "/" + pattern
-        script = f'-ls -lt "{target}"\n'
+        script = f'-ls -lnt "{target}"\n'
     else:
         target = base
-        script = f'-ls -l "{target}"\n'
+        script = f'-ls -ln "{target}"\n'
     entries = parse_ls_long(_sftp(cfg, script, host_key_type))
     if not entries:
         raise FetchError("remote_not_found", f"nothing at {target}")
@@ -595,6 +607,8 @@ def accept_file(path: str, method: str, cfg, source_name: str = "",
             sha = catalog.source_sha256
             cur = sc.current_path(cfg)
             if os.path.exists(cur) and _sha256_file(cur) == sha:
+                # Same bytes, but settings may have changed since acceptance.
+                sc.validate_catalog(catalog, cfg)
                 prev = status.get("current") or {}
                 status["current"] = _summary(catalog, prev.get("source_name") or source_name,
                                              prev.get("accepted_at") or now.isoformat(),
@@ -671,9 +685,12 @@ def fetch(cfg, dry_run: bool = False, retry: bool = True) -> dict:
         tries = 0
     for n in range(1, tries + 1):
         try:
-            key_type = ensure_known_hosts(cfg)
-            remote, _size = remote_stat(cfg, key_type)
-            download(cfg, remote, dest, key_type)
+            try:
+                key_type = ensure_known_hosts(cfg)
+                remote, _size = remote_stat(cfg, key_type)
+                download(cfg, remote, dest, key_type)
+            except OSError as exc:  # local state dir unwritable or full
+                raise FetchError("io_error", exc.strerror or str(exc))
             err = None
             break
         except FetchError as exc:

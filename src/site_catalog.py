@@ -602,11 +602,14 @@ def trusted_gate(trusted_value: str, allowed: List[str]) -> bool:
 
     `trusted_value` is the report string (names joined with ", ").
     """
-    names = [t.strip() for t in (trusted_value or "").split(",") if t.strip()]
-    if not names:
+    value = (trusted_value or "").strip()
+    if not value:
         return False
     if not allowed:
         return True
+    # Names are joined with ", " and a name may itself contain a comma
+    # ("Rome, HQ"): try the whole value, then each ", "-separated part.
+    names = [value] + [t.strip() for t in value.split(", ") if t.strip()]
     allowed_cf = {a.casefold() for a in allowed}
     return any(n.casefold() in allowed_cf for n in names)
 

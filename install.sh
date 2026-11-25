@@ -789,7 +789,7 @@ if [ "$CFG_SITES_ENABLED" = true ]; then
             warn "Enter a whole number between 0 and 100."
         done
         while true; do
-            prompt CFG_SITES_MAX_AGE_DAYS "Warn when the catalog is older than (days)" "$CFG_SITES_MAX_AGE_DAYS"
+            prompt CFG_SITES_MAX_AGE_DAYS "Warn when no successful catalog check for (days)" "$CFG_SITES_MAX_AGE_DAYS"
             validate_int_range "$CFG_SITES_MAX_AGE_DAYS" 1 365 && break
             warn "Enter a whole number between 1 and 365."
         done
@@ -1180,7 +1180,8 @@ trusted_networks = $CFG_SITES_TRUSTED_NETWORKS
 # more than max_drop_pct % of the current sites (the current one stays)
 min_sites = $CFG_SITES_MIN_SITES
 max_drop_pct = $CFG_SITES_MAX_DROP_PCT
-# health/selftest/dashboard warn when the last good fetch is older than this
+# health/selftest/dashboard warn when no fetch or import succeeded (changed or
+# unchanged file) for this many days
 max_age_days = $CFG_SITES_MAX_AGE_DAYS
 # Archived catalog versions kept (days)
 archive_retention_days = $CFG_SITES_ARCHIVE_RETENTION_DAYS
@@ -1255,7 +1256,17 @@ fi
 
 # Site catalog fetch timer (only when site enrichment has an SFTP source)
 if [ "$CFG_SITES_ENABLED" = true ] && [ -n "$CFG_SITES_SFTP_HOST" ]; then
-    cp "$SCRIPT_DIR/config/zpa-sites-fetch.service" /etc/systemd/system/zpa-sites-fetch.service
+    # Unit timeout = worst-case retry budget (same bounds as config.py):
+    # lock wait 300 s + per try (keyscan 30 s + ls and get, 2 x timeout each)
+    # + delays between tries, plus 10 minutes of margin.
+    st=${CFG_SITES_SFTP_TIMEOUT:-60}; [[ "$st" =~ ^[0-9]+$ ]] || st=60
+    sr=${CFG_SITES_FETCH_RETRIES:-3}; [[ "$sr" =~ ^[0-9]+$ ]] || sr=3
+    sd=${CFG_SITES_FETCH_RETRY_DELAY_SECONDS:-300}; [[ "$sd" =~ ^[0-9]+$ ]] || sd=300
+    (( st < 5 )) && st=5; (( st > 300 )) && st=300
+    (( sr > 10 )) && sr=10; (( sd > 1800 )) && sd=1800
+    fetch_timeout=$(( 300 + (sr + 1) * (30 + 4 * st) + sr * sd + 600 ))
+    sed "s/__TIMEOUT_SECONDS__/${fetch_timeout}/" "$SCRIPT_DIR/config/zpa-sites-fetch.service" \
+        > /etc/systemd/system/zpa-sites-fetch.service
     sed "s/__FETCH_SCHEDULE__/${CFG_SITES_FETCH_SCHEDULE}/" "$SCRIPT_DIR/config/zpa-sites-fetch.timer" \
         > /etc/systemd/system/zpa-sites-fetch.timer
     chmod 644 /etc/systemd/system/zpa-sites-fetch.service /etc/systemd/system/zpa-sites-fetch.timer

@@ -320,6 +320,13 @@ def health_lines(config):
         if catalog is None:
             ok = False
             lines.append(f"  UNUSABLE with the current settings: {err}")
+        elif catalog.counts["sites"] < config.sites_min_sites:
+            ok = False
+            lines.append(f"  only {catalog.counts['sites']} usable sites with the current "
+                         f"settings (min_sites {config.sites_min_sites}): check the column "
+                         "mapping and active_status_values")
+        if cur.get("accepted_at"):
+            lines.append(f"  content unchanged since {_fmt_at(cur.get('accepted_at'))}")
     last = d["attempts"][0] if d["attempts"] else None
     if last and last.get("outcome") in ("rejected", "failed"):
         lines.append(f"  last attempt: {_attempt_line(last)}")
