@@ -5,7 +5,13 @@
 
 <div class="card">
     <form class="search-form" action="/search" method="GET">
-        <input type="text" name="q" placeholder="Search by username..." value="{{ query or '' }}" autofocus>
+        <input type="text" name="q" placeholder="{{ 'Search by site name...' if by == 'site' else 'Search by username...' }}" value="{{ query or '' }}" autofocus>
+        {% if sites_enabled %}
+        <select name="by" aria-label="Search by">
+            <option value="user"{% if by != 'site' %} selected{% endif %}>User</option>
+            <option value="site"{% if by == 'site' %} selected{% endif %}>Site</option>
+        </select>
+        {% endif %}
         <button type="submit">Search</button>
     </form>
 </div>
@@ -13,7 +19,7 @@
 {% if query %}
 <div class="card">
     <p style="margin-bottom: 0.8rem; color: #666; font-size: 0.85rem;">
-        {{ results|length }} sessions found for "{{ query }}"
+        {{ results|length }} sessions found for {{ "site" if by == "site" else "user" }} "{{ query }}"
     </p>
     {% if results %}
     <div class="overflow-x">
@@ -24,7 +30,7 @@
                 <th title="Last time the row received data">Last Activity</th><th>End Reason</th>
                 <th>Main Public IP</th><th>City</th><th>Country</th>
                 <th>Device</th><th>Platform</th><th>Version</th>
-                <th>Trusted Net</th><th>Rx</th><th>Tx</th>
+                <th>Trusted Net</th>{% if has_sites %}<th>Site</th><th>Site Match</th>{% endif %}<th>Rx</th><th>Tx</th>
                 {% if trace_enabled %}<th class="th-trace" data-nosort title="Raw ZPA records behind this row">Logs</th>{% endif %}
             </tr>
         </thead>
@@ -37,7 +43,7 @@
                 <td>{{ s.last_activity or "" }}</td><td>{{ s.end_reason or "" }}{% if s.stale_tunnel %} <span class="tag-stale">stale</span>{% endif %}</td>
                 <td>{{ s.main_public_ip }}{% if not s.main_public_ip and s.probe_public_ip %}<span class="tag-muted">{{ s.probe_public_ip }} (probe)</span>{% endif %}</td><td>{{ s.city }}</td><td>{{ s.country }}</td>
                 <td>{{ s.device }}</td><td>{{ s.platform }}</td><td>{{ s.client_version }}</td>
-                <td>{{ s.trusted_network }}</td><td>{{ s.bytes_rx }}</td><td>{{ s.bytes_tx }}</td>
+                <td>{{ s.trusted_network }}</td>{% if has_sites %}<td>{{ s.site or "" }}{% if s.other_sites %}<span class="tag-muted">+ {{ s.other_sites|join(", ") }}</span>{% endif %}</td><td>{% if s.site_match %}<span class="tag-site tag-site-{{ s.site_match }}">{{ s.site_match|replace("_", " ") }}</span>{% endif %}</td>{% endif %}<td>{{ s.bytes_rx }}</td><td>{{ s.bytes_tx }}</td>
                 {% if trace_enabled %}<td><button type="button" class="btn btn-sm trace-btn" data-trace-user="{{ s.username }}" data-trace-date="{{ s.date }}" data-trace-sids="{{ (s.session_ids or [])|join(',') }}" title="Show the raw records behind this row">Trace</button></td>{% endif %}
             </tr>
             {% endfor %}

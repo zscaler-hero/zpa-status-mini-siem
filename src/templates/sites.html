@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}Site catalog - ZPA Mini-SIEM{% endblock %}
+{% block content %}
+<h1>Site catalog</h1>
+
+{% set cur = status.current or {} %}
+{% set c = cur.counts or {} %}
+<div class="card">
+    {% if status.state == "missing" %}
+    <p><span class="tag-site tag-site-catalog_unavailable">missing</span>
+        No catalog accepted yet. Run <code>zpa-siem-ctl sites fetch</code> (or <code>sites import FILE</code>) on the server.</p>
+    {% else %}
+    <p>
+        <span class="tag-site {{ 'tag-site-matched' if status.state == 'ok' else 'tag-site-ambiguous' }}">{{ status.state }}</span>
+        Accepted <strong>{{ (cur.accepted_at or "")[:16]|replace("T", " ") }}</strong>,
+        last checked <strong>{{ (cur.checked_at or "")[:16]|replace("T", " ") }}</strong>
+        {% if status.age_days is not none %}({{ "%.0f"|format(status.age_days) }} days ago, limit {{ status.max_age_days }}){% endif %}
+    </p>
+    <p class="muted small">Source {{ cur.source_name or "-" }}, sha {{ (cur.source_sha256 or "")[:12] }}</p>
+    <table class="kv-table">
+        <tr><th>Active sites</th><td>{{ c.sites or 0 }}</td>
+            <th>Networks</th><td>{{ c.networks or 0 }} ({{ c.networks_listed or 0 }} listed, {{ c.networks_gateway or 0 }} from gateway)</td></tr>
+        <tr><th>Rows</th><td>{{ c.rows or 0 }} ({{ c.rows_inactive or 0 }} not active)</td>
+            <th>Corrected / discarded</th><td>{{ c.corrected or 0 }} / {{ c.discarded or 0 }}</td></tr>
+        <tr><th>Merged rows</th><td>{{ c.merged or 0 }}</td>
+            <th>Ambiguous networks</th><td>{{ c.ambiguous or 0 }}</td></tr>
+    </table>
+    {% endif %}
+    {% if catalog_error %}
+    <p class="flash error">The current catalog does not parse with the current settings: {{ catalog_error }}</p>
+    {% endif %}
+</div>
+
+{% if quality_counts %}
+<div class="card">
+    <h2>Data quality</h2>
+    <p class="muted small">What was corrected or discarded while reading the catalog. Fix these in the source system; the next fetch picks the fix up.</p>
+    <div class="quality-filter">
+        <select id="quality-category" aria-label="Category">
+            <option value="">All categories ({{ quality|length }})</option>
+            {% for cat, label, n in quality_counts %}<option value="{{ cat }}">{{ label }} ({{ n }})</option>{% endfor %}
+        </select>
+        <input type="search" id="quality-text" placeholder="Filter by site or value..." aria-label="Filter">
+    </div>
+    <div class="overflow-x">
+    <table id="quality-table" class="sortable">
+        <thead><tr><th>Row</th><th>Category</th><th>Site</th><th>Column</th><th>Value</th><th>Detail</th></tr></thead>
+        <tbody>
+            {% for q in quality %}
+            <tr data-category="{{ q.category }}">
+                <td>{{ q.row or "" }}</td>
+                <td>{{ q.category|replace("_", " ") }}</td>
+                <td>{{ q.site }}</td>
+                <td>{{ q.column }}</td>
+                <td><code>{{ q.raw }}</code></td>
+                <td>{{ q.detail }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <h2>Updates</h2>
+    {% if status.attempts %}
+    <div class="overflow-x">
+    <table>
+        <thead><tr><th>Time</th><th>Method</th><th>Outcome</th><th>Reason</th><th>Source</th><th>Sites</th></tr></thead>
+        <tbody>
+            {% for a in status.attempts %}
+            <tr>
+                <td>{{ (a.at or "")[:19]|replace("T", " ") }}</td>
+                <td>{{ a.method }}</td>
+                <td><span class="tag-site {{ 'tag-site-matched' if a.outcome in ('accepted', 'unchanged') else 'tag-site-catalog_unavailable' }}">{{ a.outcome }}</span></td>
+                <td>{{ a.reason }}{% if a.detail %}<span class="tag-muted">{{ a.detail }}</span>{% endif %}</td>
+                <td>{{ a.source_name }}</td>
+                <td>{{ a.sites if a.sites is not none else "" }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="empty">No fetch or import recorded yet.</p>
+    {% endif %}
+</div>
+{% endblock %}

@@ -13,6 +13,21 @@
     <p style="margin-bottom: 0.8rem; color: #666; font-size: 0.85rem;">
         {{ sessions|length }} sessions | Timezone: {{ timezone }} | Generated: {{ generated_at }}
     </p>
+    {% if has_sites %}
+    <div class="site-filter" id="site-filter">
+        <label for="site-filter-name">Site</label>
+        <select id="site-filter-name">
+            <option value="">All sites</option>
+            {% for name in site_options %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
+        </select>
+        <label for="site-filter-match">Match</label>
+        <select id="site-filter-match">
+            <option value="">Any</option>
+            {% for m in match_options %}<option value="{{ m }}">{{ m|replace("_", " ") }}</option>{% endfor %}
+        </select>
+        <span class="muted small" id="site-filter-count"></span>
+    </div>
+    {% endif %}
     <div class="overflow-x">
     <table id="report-table" class="sortable">
         <thead>
@@ -46,7 +61,7 @@
         </thead>
         <tbody>
             {% for s in sessions %}
-            <tr{% if s.session_end == "In corso" %} class="active"{% endif %}>
+            <tr{% if s.session_end == "In corso" %} class="active"{% endif %}{% if has_sites %} data-sites='{{ ((s.site_candidates or []) + (s.other_sites or []))|tojson }}' data-match="{{ s.site_match or '' }}"{% endif %}>
                 <td>{% if trace_enabled %}<button type="button" class="trace-user-link" data-trace-user="{{ s.username }}" data-trace-date="{{ date }}" title="Trace the whole day for this user">{{ s.username }}</button>{% else %}{{ s.username }}{% endif %}</td>
                 <td>{{ s.date }}</td>
                 <td>{{ s.session_start }}</td>

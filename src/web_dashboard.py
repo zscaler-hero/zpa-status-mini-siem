@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 import bcrypt
 from flask import (
     Flask,
+    abort,
     flash,
     jsonify,
     redirect,
@@ -35,8 +36,11 @@ from flask import (
     url_for,
 )
 
+import site_catalog
+import site_cli
 from app_logger import get_logger
 from config import Config
+from site_enrichment import site_names_of_json_row
 
 log = get_logger(__name__)
 
@@ -105,7 +109,8 @@ def set_security_headers(response):
 @app.context_processor
 def inject_feature_flags():
     config = app.config.get("ZPA_CONFIG")
-    return {"trace_enabled": bool(config and config.dashboard_enable_log_trace)}
+    return {"trace_enabled": bool(config and config.dashboard_enable_log_trace),
+            "sites_enabled": bool(config and config.sites_enabled)}
 
 
 # --- Auth ---
@@ -304,12 +309,54 @@ def index():
 
     return render_template(
         "report_list.html",
+        sites_banner=_sites_banner(config),
         reports=reports,
         today_sessions=today_sessions,
         today_date=today_date,
         today_str=today,
         on_demand_enabled=config.dashboard_enable_on_demand,
         on_demand_blocked_reason=_on_demand_block_reason(config),
+    )
+
+
+def _sites_banner(config):
+    """Short warning for the index when the catalog needs attention, else None."""
+    if not config.sites_enabled:
+        return None
+    d = site_cli.status_dict(config)
+    last = d["attempts"][0] if d["attempts"] else None
+    if d["state"] == "missing":
+        return "No site catalog loaded yet: the Site columns of new reports are empty."
+    if d["state"] == "stale":
+        return (f"The site catalog was last refreshed {d['age_days']:.0f} days ago "
+                f"(limit {d['max_age_days']}).")
+    if last and last.get("outcome") in ("rejected", "failed"):
+        return (f"Last catalog update {last['outcome']} ({last.get('reason') or 'unknown'}): "
+                "the previous catalog is still in use.")
+    return None
+
+
+@app.route("/sites")
+@login_required
+def sites():
+    config = app.config["ZPA_CONFIG"]
+    if not config.sites_enabled:
+        abort(404)
+    status = site_cli.status_dict(config)
+    status["attempts"] = site_cli.sf.read_status(config).get("attempts", [])
+    catalog, err = site_catalog.load_current(config)
+    quality, counts = [], {}
+    if catalog is not None:
+        counts = catalog.quality_counts()
+        quality = [q.to_dict() for q in catalog.quality]
+    return render_template(
+        "sites.html",
+        status=status,
+        catalog=catalog,
+        catalog_error=err if err != "missing" else "",
+        quality=quality,
+        quality_counts=[(c, site_cli.QUALITY_LABELS.get(c, c), counts[c])
+                        for c in site_catalog.QUALITY_CATEGORIES if counts.get(c)],
     )
 
 
@@ -448,11 +495,17 @@ def report(date):
     )
 
     sessions = data.get("sessions", [])
+    has_sites = any("site_match" in s for s in sessions)
+    site_options = sorted({n for s in sessions for n in site_names_of_json_row(s)},
+                          key=str.casefold) if has_sites else []
+    match_options = sorted({s.get("site_match", "") for s in sessions} - {""}) if has_sites else []
     return render_template(
         "report.html",
         date=date,
         sessions=sessions,
-        has_sites=any("site_match" in s for s in sessions),
+        has_sites=has_sites,
+        site_options=site_options,
+        match_options=match_options,
         timezone=data.get("timezone", ""),
         generated_at=data.get("generated_at", ""),
         has_csv=has_csv,
@@ -571,10 +624,19 @@ def trace_xlsx(date):
 @login_required
 def search():
     query = request.args.get("q", "").strip()
+    by = "site" if request.args.get("by") == "site" else "user"
     if not query:
-        return render_template("search.html", query=None, results=None)
+        return render_template("search.html", query=None, results=None, by=by)
 
     q_lower = query.lower()
+    index_key = "site_names" if by == "site" else "usernames"
+
+    def row_matches(sess):
+        if by == "user":
+            return q_lower in sess.get("username", "").lower()
+        names = [sess.get("site") or ""] + site_names_of_json_row(sess)
+        return any(q_lower in n.lower() for n in names if n)
+
     reports_dir, summaries, full_jsons, _ = _index_reports_dir()
     results = []
 
@@ -588,8 +650,10 @@ def search():
                         s = json.load(f)
                 except (json.JSONDecodeError, OSError):
                     s = None
-                if s is not None and not any(
-                    q_lower in u.lower() for u in s.get("usernames", [])
+                # A sidecar without the index key (older reports, site
+                # enrichment off) cannot exclude the date: open the JSON.
+                if s is not None and index_key in s and not any(
+                    q_lower in u.lower() for u in s.get(index_key, [])
                 ):
                     continue
             if d not in full_jsons:
@@ -600,11 +664,12 @@ def search():
             except (json.JSONDecodeError, OSError):
                 continue
             for sess in data.get("sessions", []):
-                if q_lower in sess.get("username", "").lower():
+                if row_matches(sess):
                     results.append(sess)
 
     results.sort(key=lambda s: (s.get("date", ""), s.get("session_start", "")), reverse=True)
-    return render_template("search.html", query=query, results=results)
+    return render_template("search.html", query=query, results=results, by=by,
+                           has_sites=any("site_match" in r for r in results))
 
 
 # --- Main ---

@@ -48,6 +48,11 @@
         .ondemand-blocked { display: flex; align-items: center; gap: 0.8rem; flex-wrap: wrap; justify-content: flex-end; }
         .muted { color: #7a8794; font-size: 0.85rem; }
         .small { font-size: 0.8rem; max-width: 32rem; }
+        .kv-table th { text-align: left; font-weight: 600; padding-right: 0.6rem; }
+        .kv-table td { padding-right: 1.5rem; }
+        .quality-filter, .site-filter { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-bottom: 0.8rem; align-items: center; }
+        .quality-filter input, .quality-filter select, .site-filter select { padding: 0.3rem 0.5rem; font-size: 0.85rem; }
+        .banner-warn { background: #fff3cd; color: #8a5a00; border: 1px solid #ffe08a; }
     </style>
 </head>
 <body>
@@ -56,6 +61,7 @@
         <div class="links">
             <a href="/">Home</a>
             <a href="/search">Search</a>
+            {% if sites_enabled %}<a href="/sites">Sites</a>{% endif %}
             <a href="/logout">Logout</a>
         </div>
     </nav>
