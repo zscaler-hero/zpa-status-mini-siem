@@ -20,9 +20,9 @@ import pytest
 SAMPLE_CATALOG = os.path.join(PROJECT_ROOT, "samples", "network-sites.example.csv")
 
 CATALOG_HEADER = [
-    "u_classe_filiale", "u_classe_indirizzamento_filiale", "u_sede_filiale_recapito",
-    "u_status", "u_comune", "u_default_gateway", "u_denominazione", "u_indirizzo",
-    "u_regione_geografica", "u_tipologia_filiale", "u_subnet_mask",
+    "networks_extra", "networks", "site_type",
+    "status", "city", "default_gateway", "site_name", "address",
+    "region", "site_category", "subnet_mask",
 ]
 
 
@@ -41,10 +41,10 @@ def make_catalog_csv(rows, header=None, encoding="cp1252"):
 
 def site_row(name, nets, status="Attiva", gw="", mask="", type_="Filiale",
              city="CITTA", region="REGIONE", nets2=""):
-    return {"u_denominazione": name, "u_classe_indirizzamento_filiale": nets,
-            "u_classe_filiale": nets2, "u_status": status, "u_default_gateway": gw,
-            "u_subnet_mask": mask, "u_sede_filiale_recapito": type_,
-            "u_comune": city, "u_regione_geografica": region}
+    return {"site_name": name, "networks": nets,
+            "networks_extra": nets2, "status": status, "default_gateway": gw,
+            "subnet_mask": mask, "site_type": type_,
+            "city": city, "region": region}
 
 
 def filler_sites(n, base="10.200"):

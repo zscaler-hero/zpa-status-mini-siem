@@ -391,7 +391,8 @@
         h('td', null, t.city),
         h('td', null, t.device),
         h('td', null, t.trusted_network || h('span', 'tr-muted', 'none')),
-        hasSite ? h('td', 'tr-wrap', t.site || h('span', 'tr-muted', (t.site_match || '').replace(/_/g, ' '))) : null,
+        hasSite ? h('td', 'tr-wrap', t.site || h('span', 'tr-muted', (t.site_match || '').replace(/_/g, ' ')),
+          { title: [t.site_type, t.site_city, t.site_region].filter(Boolean).join(' · ') }) : null,
         h('td', null, mono(num(t.bytes_rx) + ' / ' + num(t.bytes_tx))),
         h('td', 'tr-wrap', t.session_ids.map(function (sid) { return btn('tr-sid ' + trackClass(t.index), shortSid(sid), 'filter-sid', { sid: sid }); }))
       ]);

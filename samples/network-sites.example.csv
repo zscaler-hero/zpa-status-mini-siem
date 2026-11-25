@@ -1,4 +1,4 @@
-"u_classe_filiale","u_classe_indirizzamento_filiale","u_sede_filiale_recapito","u_status","u_comune","u_default_gateway","u_denominazione","u_indirizzo","u_indirizzo_ip_loopback_router_primario","u_indirizzo_ip_loopback_router_secondario","u_modello_filiale","u_regione_geografica","u_tipologia_linea_primaria","u_tipologia_filiale","u_velocit_linea_primaria","u_subnet_mask","u_tgu"
+"networks_extra","networks","site_type","status","city","default_gateway","site_name","address","router_loopback_1","router_loopback_2","site_model","region","line_type","site_category","line_speed","subnet_mask","site_code"
 "172.20.223.0/29","172.20.223.0/29
 ","ATM REMOTO","Attiva","VALBRUNA","172.20.223.1","ATM-VAL-46","VALBRUNA - VIA MACALLÈ, 125","172.20.223.14","non presente","ATM REMOTO","VENETO","LTE","ATM REMOTO","20 Mbps","255.255.255.248",""
 "172.22.100.0/23","172.22.101.0/24","Filiale","Attiva","BORGOLAGO","172.22.101.1","AG. DI BORGOLAGO 10","BORGOLAGO - PIAZZA DELLA LIBERTÀ, 53","172.22.100.3","non presente","Filiale","LAZIO","SHDSL 2Mbps BMG 1M","Filiale","2 Mbps","255.255.255.0","01800002184 - 04900008898"

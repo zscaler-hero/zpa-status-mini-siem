@@ -32,6 +32,8 @@ logs/*.export
 # samples/network-sites.example.csv is tracked.
 sites/
 Network*.csv
+# Customer column mapping for the installer (shipped in the dist zip only)
+sites-profile.ini
 
 # Generated reports
 reports/*.xlsx

@@ -76,15 +76,45 @@ class FakeRun:
         raise AssertionError(input)
 
 
+class FakePopen:
+    """subprocess.Popen stand-in for the `get` batch, backed by a FakeRun.
+
+    `stall` makes the first communicate() time out after the file was
+    written, so the size cap check runs while the "transfer" is open.
+    """
+
+    def __init__(self, run, argv, env=None, **_kw):
+        self.run, self.argv, self.env = run, argv, env
+        self.returncode = None
+        self.killed = False
+
+    def communicate(self, input=None, timeout=None):
+        if self.returncode is None and not self.killed:
+            res = self.run(self.argv, input=input, env=self.env, timeout=timeout)
+            self.returncode, self._res = res.returncode, res
+            if self.run.stall:
+                self.run.stall = False
+                raise subprocess.TimeoutExpired(self.argv, timeout)
+        if self.killed:
+            return "", ""
+        return self._res.stdout, self._res.stderr
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+
 @pytest.fixture
 def fake(monkeypatch):
     sleeps = []
     monkeypatch.setattr(sf, "_sleep", sleeps.append)
 
-    def install(**kw):
+    def install(stall=False, **kw):
         f = FakeRun(**kw)
         f.sleeps = sleeps
+        f.stall = stall
         monkeypatch.setattr(sf, "_run", f)
+        monkeypatch.setattr(sf, "_spawn", lambda argv, **k: FakePopen(f, argv, **k))
         return f
     return install
 
@@ -245,7 +275,7 @@ def _import(cfg, tmp_path, data, name="in.csv"):
 BAD_INPUTS = {
     "missing_column": make_catalog_csv(
         [dict(site_row("A", "10.1.1.0/24"), nome="A")],
-        header=["nome" if h == "u_denominazione" else h for h in CATALOG_HEADER]),
+        header=["nome" if h == "site_name" else h for h in CATALOG_HEADER]),
     "encoding": _good() + b"\x81\n",
     "empty": b"",
     "too_few_sites": make_catalog_csv(filler_sites(2)),
@@ -503,3 +533,13 @@ def test_bad_settings_reported_not_raised(tmp_path):
     errors = cfg.sites_config_errors()
     assert any("max_age_days" in e for e in errors) and any("delimiter" in e for e in errors)
     assert sc.load_current(cfg)[0] is None
+
+
+def test_download_killed_when_server_lies_about_size(tmp_path, fake):
+    cfg = _cfg(tmp_path, max_file_mb="1")
+    f = fake(data=b"x" * (2 * 1024 * 1024), size=100, stall=True)
+    with sf.StateLock(cfg):
+        res = sf.fetch(cfg, retry=False)
+    assert (res["outcome"], res["reason"]) == ("rejected", "too_large")
+    assert not os.listdir(tmp_path / "sites" / "incoming")
+    assert f.calls[-1]["input"].startswith("get")

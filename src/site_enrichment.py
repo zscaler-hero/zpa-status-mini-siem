@@ -76,3 +76,16 @@ def enrich_sessions(sessions: list, catalog: Optional["site_catalog.SiteCatalog"
 def site_names_of_json_row(row: dict) -> List[str]:
     """Names a JSON report row can be found by (candidates and other sites)."""
     return list(row.get("site_candidates") or []) + list(row.get("other_sites") or [])
+
+
+def site_json_fields(s: dict) -> dict:
+    """JSON keys of an enriched row (report JSON and log trace views)."""
+    return {
+        "site": s["Site"],
+        "site_type": s["Site Type"],
+        "site_city": s["Site City"],
+        "site_region": s["Site Region"],
+        "site_match": s["Site Match"],
+        "other_sites": list(s.get("_other_sites", [])),
+        "site_candidates": list(s.get("_site_candidates", [])),
+    }

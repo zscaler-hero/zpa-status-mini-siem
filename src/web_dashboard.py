@@ -38,6 +38,7 @@ from flask import (
 
 import site_catalog
 import site_cli
+import site_fetch
 from app_logger import get_logger
 from config import Config
 from site_enrichment import site_names_of_json_row
@@ -342,8 +343,7 @@ def sites():
     config = app.config["ZPA_CONFIG"]
     if not config.sites_enabled:
         abort(404)
-    status = site_cli.status_dict(config)
-    status["attempts"] = site_cli.sf.read_status(config).get("attempts", [])
+    status = site_cli.status_dict(config, attempts_limit=30)
     catalog, err = site_catalog.load_current(config)
     quality, counts = [], {}
     if catalog is not None:
@@ -354,10 +354,10 @@ def sites():
         status=status,
         catalog=catalog,
         catalog_error=err if err != "missing" else "",
-        history=site_cli.sf.history(config),
+        history=site_fetch.history(config),
         config_retention=config.sites_archive_retention_days,
         quality=quality,
-        quality_counts=[(c, site_cli.QUALITY_LABELS.get(c, c), counts[c])
+        quality_counts=[(c, site_catalog.QUALITY_LABELS.get(c, c), counts[c])
                         for c in site_catalog.QUALITY_CATEGORIES if counts.get(c)],
     )
 

@@ -17,24 +17,7 @@ import site_fetch as sf
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_DISABLED = 0, 1, 2, 3
 
-QUALITY_LABELS = {
-    "corrected_spacing": "Corrected: spaces inside a network",
-    "corrected_host_bits": "Corrected: host bits set (network address used)",
-    "swapped_gateway_mask": "Corrected: gateway and mask swapped",
-    "discarded_truncated": "Discarded: truncated network",
-    "discarded_invalid_octet": "Discarded: octet above 255",
-    "discarded_invalid_prefix": "Discarded: prefix above 32",
-    "discarded_no_prefix": "Discarded: address without prefix",
-    "discarded_prefix_too_short": "Discarded: prefix shorter than min_prefix_length",
-    "discarded_gateway_mask": "Discarded: unusable gateway/mask",
-    "row_inactive": "Rows: not active",
-    "row_no_name": "Rows: no site name",
-    "row_no_network": "Rows: active without any usable network",
-    "merged_duplicate": "Merged: same site on several rows",
-    "ambiguous_network": "Ambiguous: same network on several sites",
-    "gateway_more_specific_than_other_site": "Overlap: gateway subnet inside another site",
-    "missing_optional_column": "Missing optional column",
-}
+QUALITY_LABELS = sc.QUALITY_LABELS
 
 
 def add_parser(sub) -> None:
@@ -182,13 +165,13 @@ def _validate(args, config) -> int:
     return EXIT_OK if res["ok"] else EXIT_FAIL
 
 
-def status_dict(config) -> dict:
+def status_dict(config, attempts_limit: int = 10) -> dict:
     status = sf.read_status(config)
     stale = sf.staleness(config, status)
     return {"enabled": config.sites_enabled, "state": stale["state"],
             "age_days": None if stale["age_days"] is None else round(stale["age_days"], 2),
             "max_age_days": config.sites_max_age_days,
-            "current": status.get("current"), "attempts": status.get("attempts", [])[:10]}
+            "current": status.get("current"), "attempts": status.get("attempts", [])[:attempts_limit]}
 
 
 def _status(args, config) -> int:

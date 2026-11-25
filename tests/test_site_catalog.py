@@ -84,16 +84,16 @@ def test_reordered_and_uppercase_headers_accepted(cfg):
 
 
 def test_renamed_required_header_rejected(cfg):
-    header = [("site_name" if h == "u_denominazione" else h) for h in CATALOG_HEADER]
-    rows = [dict(site_row("A", "10.1.1.0/24"), site_name="A")]
+    header = [("location" if h == "site_name" else h) for h in CATALOG_HEADER]
+    rows = [dict(site_row("A", "10.1.1.0/24"), location="A")]
     with pytest.raises(sc.CatalogRejected) as exc:
         sc.parse_catalog(make_catalog_csv(rows, header=header), cfg)
     assert exc.value.reason == "missing_column"
-    assert "u_denominazione" in exc.value.detail
+    assert "site_name" in exc.value.detail
 
 
 def test_missing_optional_column_reported(cfg):
-    header = [h for h in CATALOG_HEADER if h != "u_regione_geografica"]
+    header = [h for h in CATALOG_HEADER if h != "region"]
     catalog = _parse([site_row("A", "10.1.1.0/24")], cfg, header=header)
     assert _cats(catalog)["missing_optional_column"] == 1
     assert catalog.counts["sites"] == 1
@@ -268,7 +268,7 @@ def test_site_type_normalized_and_shifted_cell_skipped(cfg):
             site_row("B", "10.1.2.0/24", type_="atm remoto"),
             site_row("C", "10.1.3.0/24", type_="PUNTO CONSULENZA"),
             dict(site_row("D", "10.1.4.0/24", type_=""),
-                 u_tipologia_filiale="10.1.4.0/24")]
+                 site_category="10.1.4.0/24")]
     catalog = _parse(rows, cfg)
     types = {s.name: s.type for s in catalog.sites}
     assert types == {"A": "Filiale", "B": "ATM", "C": "Punto Consulenza", "D": ""}

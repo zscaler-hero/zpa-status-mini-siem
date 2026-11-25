@@ -30,7 +30,7 @@ from session_parser import (
 )
 from config import Config
 from site_catalog import load_current as load_current_catalog
-from site_enrichment import SITE_COLUMNS, enrich_sessions, report_columns
+from site_enrichment import SITE_COLUMNS, enrich_sessions, report_columns, site_json_fields
 from app_logger import setup_logging, get_logger
 
 log = get_logger(__name__)
@@ -176,19 +176,7 @@ def _session_to_json_row(s: dict) -> dict:
         # Present only when trim_stale_end moved Session End to Last Activity.
         **({"logged_end": s["_logged_end"]} if s.get("_logged_end") else {}),
         # Present only when the site enrichment is enabled.
-        **(_site_json_fields(s) if "Site Match" in s else {}),
-    }
-
-
-def _site_json_fields(s: dict) -> dict:
-    return {
-        "site": s["Site"],
-        "site_type": s["Site Type"],
-        "site_city": s["Site City"],
-        "site_region": s["Site Region"],
-        "site_match": s["Site Match"],
-        "other_sites": list(s.get("_other_sites", [])),
-        "site_candidates": list(s.get("_site_candidates", [])),
+        **(site_json_fields(s) if "Site Match" in s else {}),
     }
 
 

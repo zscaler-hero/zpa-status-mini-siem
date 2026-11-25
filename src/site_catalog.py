@@ -158,6 +158,27 @@ class SiteCatalog:
         return out
 
 
+# Human labels of the quality categories (CLI and dashboard).
+QUALITY_LABELS = {
+    "corrected_spacing": "Corrected: spaces inside a network",
+    "corrected_host_bits": "Corrected: host bits set (network address used)",
+    "swapped_gateway_mask": "Corrected: gateway and mask swapped",
+    "discarded_truncated": "Discarded: truncated network",
+    "discarded_invalid_octet": "Discarded: octet above 255",
+    "discarded_invalid_prefix": "Discarded: prefix above 32",
+    "discarded_no_prefix": "Discarded: address without prefix",
+    "discarded_prefix_too_short": "Discarded: prefix shorter than min_prefix_length",
+    "discarded_gateway_mask": "Discarded: unusable gateway/mask",
+    "row_inactive": "Rows: not active",
+    "row_no_name": "Rows: no site name",
+    "row_no_network": "Rows: active without any usable network",
+    "merged_duplicate": "Merged: same site on several rows",
+    "ambiguous_network": "Ambiguous: same network on several sites",
+    "gateway_more_specific_than_other_site": "Overlap: gateway subnet inside another site",
+    "missing_optional_column": "Missing optional column",
+}
+
+
 # --- Settings ----------------------------------------------------------------
 
 

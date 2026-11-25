@@ -56,6 +56,11 @@ cp "$SCRIPT_DIR/README.md" "$DIST_DIR/"
 # Synthetic network catalog for `zpa-siem-ctl sites validate` (no real data)
 mkdir -p "$DIST_DIR/samples"
 cp "$SCRIPT_DIR/samples/network-sites.example.csv" "$DIST_DIR/samples/"
+# Customer catalog mapping (untracked, optional): proposed by install.sh
+if [ -f "$SCRIPT_DIR/sites-profile.ini" ]; then
+    cp "$SCRIPT_DIR/sites-profile.ini" "$DIST_DIR/"
+    echo "  + sites-profile.ini (customer catalog column mapping)"
+fi
 
 # Remove dev-only files
 find "$DIST_DIR" -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null || true

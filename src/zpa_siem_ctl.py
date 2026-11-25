@@ -45,7 +45,6 @@ from datetime import datetime, timedelta
 
 from config import Config
 from app_logger import setup_logging, get_logger
-from report_generator import build_summary
 from site_enrichment import site_names_of_json_row
 
 log = get_logger(__name__)
@@ -335,6 +334,7 @@ def cmd_reindex(args, config: Config) -> int:
     sidecars for reports produced before sidecar generation was wired in.
     Idempotent — existing sidecars are kept unless --force is passed.
     """
+    import report_generator  # lazy: pulls in openpyxl, only needed here
     output_dir = args.output_dir or config.output_dir
     if not os.path.isdir(output_dir):
         print(f"ERROR: output dir not found: {output_dir}", file=sys.stderr)
@@ -370,7 +370,7 @@ def cmd_reindex(args, config: Config) -> int:
             if sessions and "site_match" in sessions[0]:
                 site_names = [n for s in sessions for n in site_names_of_json_row(s)]
             base = fname[:-len(".json")]
-            summary = build_summary(
+            summary = report_generator.build_summary(
                 d, len(sessions),
                 os.path.exists(os.path.join(output_dir, base + ".csv")),
                 os.path.exists(os.path.join(output_dir, base + ".xlsx")),

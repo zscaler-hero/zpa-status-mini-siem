@@ -147,16 +147,16 @@ encoding = cp1252
 delimiter = ,
 # Every IPv4 network (a.b.c.d/nn) found in these columns belongs to the site;
 # words around it (LAN, WiFi...) are labels
-col_networks = u_classe_indirizzamento_filiale, u_classe_filiale
-col_site_name = u_denominazione
+col_networks = networks, networks_extra
+col_site_name = site_name
 # First non-empty column wins
-col_site_type = u_sede_filiale_recapito, u_tipologia_filiale
-col_status = u_status
-col_city = u_comune
-col_region = u_regione_geografica
-col_address = u_indirizzo
-col_gateway = u_default_gateway
-col_mask = u_subnet_mask
+col_site_type = site_type, site_category
+col_status = status
+col_city = city
+col_region = region
+col_address = address
+col_gateway = default_gateway
+col_mask = subnet_mask
 # Also use the subnet of default gateway + mask (true/false)
 use_gateway_subnet = true
 # Rows whose status is one of these (case-insensitive) are loaded
@@ -165,7 +165,7 @@ active_status_values = Attiva
 # e.g. /23 truncated to /2)
 min_prefix_length = 16
 # Display names for site types (source:Display, compared case-insensitively)
-site_type_map = filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM, polo affari:Polo Affari
+site_type_map = filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM
 # The lookup runs only for rows with a Trusted Network. When set, only these
 # Trusted Network names enable it (comma separated); empty = any.
 trusted_networks =

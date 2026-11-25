@@ -45,7 +45,9 @@ ARCHIVE_RE = re.compile(r"^(\d{8}T\d{6})_([0-9a-f]{8})\.csv$")
 
 # Test seams: patched by tests/test_site_fetch.py.
 _run = subprocess.run
+_spawn = subprocess.Popen
 _sleep = time.sleep
+_POLL_SECONDS = 0.5
 
 # OpenSSH host key type -> HostKeyAlgorithms value. RSA keys are offered
 # with SHA-2 signatures (ssh-rsa/SHA-1 is disabled by RHEL crypto policies).
@@ -477,10 +479,53 @@ def remote_stat(cfg, host_key_type: Optional[str] = None) -> Tuple[str, int]:
     return path, size
 
 
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _sftp_get_capped(cfg, script: str, dest: str, host_key_type: Optional[str]) -> None:
+    """Run the `get` batch, killing sftp as soon as `dest` exceeds max_file_mb.
+
+    The size from `ls` is the server's word; a hostile server could announce
+    a small file and stream without end, so the cap is enforced while the
+    file grows instead of after the transfer.
+    """
+    argv = build_sftp_argv(cfg, host_key_type)
+    limit = cfg.sites_max_file_bytes
+    timeout = cfg.sites_sftp_timeout * 2
+    try:
+        proc = _spawn(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                      stderr=subprocess.PIPE, text=True, env=build_env(cfg))
+    except FileNotFoundError:
+        tool = "sshpass" if argv[0] == "sshpass" else "sftp (openssh-clients)"
+        raise FetchError("missing_tool", f"{tool} not installed")
+    deadline = time.monotonic() + timeout
+    pending = script
+    while True:
+        try:
+            _out, err = proc.communicate(pending, timeout=_POLL_SECONDS)
+            break
+        except subprocess.TimeoutExpired:
+            pending = None  # already handed to the child
+            if _size(dest) > limit:
+                proc.kill()
+                proc.communicate()
+                raise FetchError("too_large", f"download passed {limit} bytes (max_file_mb)")
+            if time.monotonic() > deadline:
+                proc.kill()
+                proc.communicate()
+                raise FetchError("timeout", f"no answer within {timeout} s", transient=True)
+    if proc.returncode != 0:
+        raise _classify(proc.returncode, err, cfg)
+
+
 def download(cfg, remote: str, dest: str, host_key_type: Optional[str] = None) -> None:
     _check_remote_text(remote, "remote file name")
     _check_remote_text(dest, "local staging path")
-    _sftp(cfg, f'get "{remote}" "{dest}"\n', host_key_type)
+    _sftp_get_capped(cfg, f'get "{remote}" "{dest}"\n', dest, host_key_type)
     if not os.path.isfile(dest):
         raise FetchError("transfer_failed", "download produced no file", transient=True)
     if os.path.getsize(dest) > cfg.sites_max_file_bytes:

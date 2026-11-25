@@ -75,22 +75,22 @@ DEFAULTS = {
         "fetch_schedule": "23:30",
         "encoding": "cp1252",
         "delimiter": ",",
-        "col_networks": "u_classe_indirizzamento_filiale, u_classe_filiale",
-        "col_site_name": "u_denominazione",
-        "col_site_type": "u_sede_filiale_recapito, u_tipologia_filiale",
-        "col_status": "u_status",
-        "col_city": "u_comune",
-        "col_region": "u_regione_geografica",
-        "col_address": "u_indirizzo",
-        "col_gateway": "u_default_gateway",
-        "col_mask": "u_subnet_mask",
+        "col_networks": "networks, networks_extra",
+        "col_site_name": "site_name",
+        "col_site_type": "site_type, site_category",
+        "col_status": "status",
+        "col_city": "city",
+        "col_region": "region",
+        "col_address": "address",
+        "col_gateway": "default_gateway",
+        "col_mask": "subnet_mask",
         "use_gateway_subnet": "true",
         "active_status_values": "Attiva",
         "min_prefix_length": "16",
         "site_type_map": (
             "filiale:Filiale, filiali:Filiale, sede:Sede, "
             "sede direzionale:Sede Direzionale, recapito:Recapito, "
-            "atm remoto:ATM, atm:ATM, polo affari:Polo Affari"
+            "atm remoto:ATM, atm:ATM"
         ),
         "trusted_networks": "",
         "min_sites": "50",

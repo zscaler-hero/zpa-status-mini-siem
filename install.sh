@@ -290,18 +290,24 @@ prompt_yesno() {
 
 # ---------- load existing config ----------
 
+# Reads EXISTING_<SECTION>_<KEY> values from an INI file (default: the
+# installed config). An optional second argument limits it to one section.
 load_existing_config() {
-    if [ -f "$CONFIG_FILE" ]; then
+    local file="${1:-$CONFIG_FILE}" only="${2:-}"
+    if [ -f "$file" ]; then
         # Read values from existing config using python, safely via while-read
         while IFS='=' read -r key val; do
             printf -v "$key" '%s' "$val"
-        done < <(python3 -c "
-import configparser, shlex
+        done < <(INI_FILE="$file" INI_ONLY="$only" python3 -c "
+import configparser, os, re
 c = configparser.RawConfigParser()
-c.read('$CONFIG_FILE')
+c.read(os.environ['INI_FILE'])
 for section in c.sections():
+    if os.environ['INI_ONLY'] and section != os.environ['INI_ONLY']:
+        continue
     for key, val in c.items(section):
-        print(f'EXISTING_{section.upper()}_{key.upper()}={val}')
+        if re.fullmatch(r'[a-z0-9_]+', key) and re.fullmatch(r'[a-z0-9_]+', section):
+            print(f'EXISTING_{section.upper()}_{key.upper()}={val}')
 " 2>/dev/null || true)
         return 0
     fi
@@ -497,24 +503,33 @@ EXISTING_SITES_FETCH_RETRIES="3"
 EXISTING_SITES_FETCH_RETRY_DELAY_SECONDS="300"
 EXISTING_SITES_ENCODING="cp1252"
 EXISTING_SITES_DELIMITER=","
-EXISTING_SITES_COL_NETWORKS="u_classe_indirizzamento_filiale, u_classe_filiale"
-EXISTING_SITES_COL_SITE_NAME="u_denominazione"
-EXISTING_SITES_COL_SITE_TYPE="u_sede_filiale_recapito, u_tipologia_filiale"
-EXISTING_SITES_COL_STATUS="u_status"
-EXISTING_SITES_COL_CITY="u_comune"
-EXISTING_SITES_COL_REGION="u_regione_geografica"
-EXISTING_SITES_COL_ADDRESS="u_indirizzo"
-EXISTING_SITES_COL_GATEWAY="u_default_gateway"
-EXISTING_SITES_COL_MASK="u_subnet_mask"
+EXISTING_SITES_COL_NETWORKS="networks, networks_extra"
+EXISTING_SITES_COL_SITE_NAME="site_name"
+EXISTING_SITES_COL_SITE_TYPE="site_type, site_category"
+EXISTING_SITES_COL_STATUS="status"
+EXISTING_SITES_COL_CITY="city"
+EXISTING_SITES_COL_REGION="region"
+EXISTING_SITES_COL_ADDRESS="address"
+EXISTING_SITES_COL_GATEWAY="default_gateway"
+EXISTING_SITES_COL_MASK="subnet_mask"
 EXISTING_SITES_USE_GATEWAY_SUBNET="true"
 EXISTING_SITES_ACTIVE_STATUS_VALUES="Attiva"
 EXISTING_SITES_MIN_PREFIX_LENGTH="16"
-EXISTING_SITES_SITE_TYPE_MAP="filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM, polo affari:Polo Affari"
+EXISTING_SITES_SITE_TYPE_MAP="filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM"
 EXISTING_SITES_TRUSTED_NETWORKS=""
 EXISTING_SITES_MIN_SITES="50"
 EXISTING_SITES_MAX_DROP_PCT="30"
 EXISTING_SITES_MAX_AGE_DAYS="7"
 EXISTING_SITES_ARCHIVE_RETENTION_DAYS="30"
+
+SITES_PROFILE_LOADED=false
+# Optional catalog profile shipped next to install.sh (never in the git
+# repository): the customer's column mapping and status/type values, so the
+# installer proposes them as defaults. The installed config still wins.
+if [ -f "$SCRIPT_DIR/sites-profile.ini" ]; then
+    load_existing_config "$SCRIPT_DIR/sites-profile.ini" sites 2>/dev/null || true
+    SITES_PROFILE_LOADED=true
+fi
 
 load_existing_config 2>/dev/null || true
 
@@ -656,6 +671,7 @@ done
 CFG_SITES_GENERATE_KEY=false
 
 if [ "$CFG_SITES_ENABLED" = true ]; then
+    [ "$SITES_PROFILE_LOADED" = true ] && info "Catalog column mapping proposed from sites-profile.ini."
     info "Answer none (or leave empty) to load the catalog only by hand (zpa-siem-ctl sites import)."
     while true; do
         prompt CFG_SITES_SFTP_HOST "SFTP host (name or IP; none = manual import only)" "$EXISTING_SITES_SFTP_HOST"
@@ -981,7 +997,7 @@ fi  # end if not configure-only
 # ---------- sshpass for SCP password auth ----------
 
 if { [ "$CFG_SHARE_ENABLED" = true ] && [ "$CFG_SHARE_METHOD" = "scp" ] && [ -n "$CFG_SCP_PASSWORD" ]; } \
-   || { [ "$CFG_SITES_ENABLED" = true ] && [ "$CFG_SITES_SFTP_AUTH" = "password" ]; }; then
+   || { [ "$CFG_SITES_ENABLED" = true ] && [ -n "$CFG_SITES_SFTP_HOST" ] && [ "$CFG_SITES_SFTP_AUTH" = "password" ]; }; then
     header "Password authentication (sshpass)"
     ensure_sshpass
 fi

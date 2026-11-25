@@ -34,7 +34,7 @@ from debug_tools import (
 )
 from report_generator import find_log_sources
 from site_catalog import load_current as load_current_catalog
-from site_enrichment import enrich_sessions
+from site_enrichment import enrich_sessions, site_json_fields
 from session_parser import (
     USER_CLIENT_TYPE,
     _version_major,
@@ -138,10 +138,7 @@ def _row_view(row: dict) -> dict:
         "probe_public_ip": row["Probe Public IP"],
         "logged_end": row.get("_logged_end"),
         # Site enrichment (only when the feature is enabled).
-        **({"site": row["Site"], "site_match": row["Site Match"],
-            "site_type": row["Site Type"], "other_sites": list(row.get("_other_sites", [])),
-            "site_candidates": list(row.get("_site_candidates", []))}
-           if "Site Match" in row else {}),
+        **(site_json_fields(row) if "Site Match" in row else {}),
     }
 
 

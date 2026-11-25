@@ -454,7 +454,12 @@ previous columns, byte for byte.
    `ambiguous` and lists every candidate: no hidden tie-break.
 
 The catalog is read **by column name** (order and case do not matter; see
-`col_*` in `config.ini`). Each network cell may hold several networks with
+`col_*` in `config.ini`). The built-in defaults are neutral names
+(`site_name`, `networks`, `status`...). The real mapping of a customer
+export goes in a `sites-profile.ini` (a `[sites]` section with the `col_*`,
+`active_status_values` and `site_type_map` keys) placed next to
+`install.sh`: the installer proposes those values as defaults. The file is
+git-ignored and `build-dist.sh` ships it in the zip when present. Each network cell may hold several networks with
 labels (`10.1.1.0/24 LAN, 10.1.2.0/24 WiFi`). Broken values are corrected when
 the intent is clear (spaces inside, host bits set, gateway and mask swapped)
 or discarded (truncated, octet above 255, no prefix, prefix shorter than
