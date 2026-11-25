@@ -52,6 +52,7 @@
                 {% if has_sites %}<th title="Site of the main private IP (network catalog, longest prefix)">Site</th>
                 <th>Site Type</th>
                 <th>Site City</th>
+                <th>Site Region</th>
                 <th title="matched, ambiguous, no_match, no_private_ip, not_trusted, catalog_unavailable">Site Match</th>
                 <th title="Sites of the other private IPs of a merged row">Other Sites</th>{% endif %}
                 <th>Bytes Rx</th>
@@ -82,6 +83,7 @@
                 {% if has_sites %}<td>{{ s.site or "" }}</td>
                 <td>{{ s.site_type or "" }}</td>
                 <td>{{ s.site_city or "" }}</td>
+                <td>{{ s.site_region or "" }}</td>
                 <td>{% if s.site_match %}<span class="tag-site tag-site-{{ s.site_match }}">{{ s.site_match|replace("_", " ") }}</span>{% endif %}</td>
                 <td>{{ (s.other_sites or [])|join(", ") }}</td>{% endif %}
                 <td>{{ s.bytes_rx }}</td>

@@ -9,4 +9,4 @@ Type=oneshot
 # Transport errors are retried (fetch_retries x fetch_retry_delay_seconds):
 # the timeout below covers the worst case.
 ExecStart=/usr/local/bin/zpa-siem-ctl sites fetch --wait 300
-TimeoutStartSec=30min
+TimeoutStartSec=45min

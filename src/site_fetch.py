@@ -93,17 +93,25 @@ def _sha256_file(path: str) -> str:
 
 def _check_remote_text(value: str, what: str) -> None:
     """Remote paths go inside double quotes in an sftp batch script."""
-    if any(c in value for c in ('"', "\n", "\r")):
-        raise FetchError("bad_config", f"{what} must not contain quotes or line breaks")
+    if any(c in value for c in ('"', "\\", "\n", "\r")):
+        raise FetchError("bad_config", f"{what} must not contain quotes, backslashes "
+                                       "or line breaks")
+
+
+# A file name chosen by the server ends up quoted in a `get` command: no
+# quoting characters, no glob characters, no control characters.
+_BAD_REMOTE_NAME = re.compile(r'["\\*?\[\x00-\x1f\x7f]')
+# Host and user are positional arguments of sftp and ssh-keyscan.
+_BAD_TARGET = re.compile(r"^-|[\s@]")
 
 
 def _scrub(text: str, cfg) -> str:
     """Trim tool output for messages; never let the password through."""
-    text = " ".join((text or "").split())[:240]
+    text = text or ""
     secret = cfg.sites_sftp_password if cfg.sites_sftp_auth == "password" else ""
     if secret:
         text = text.replace(secret, "***")
-    return text
+    return " ".join(text.split())[:240]
 
 
 def ensure_dirs(cfg) -> None:
@@ -261,7 +269,7 @@ def build_sftp_argv(cfg, host_key_type: Optional[str] = None) -> List[str]:
         head = ["sftp"]
         auth = ["-i", cfg.sites_sftp_key_file]
     return head + build_ssh_options(cfg, host_key_type) + auth + [
-        "-P", str(cfg.sites_sftp_port), "-b", "-", target]
+        "-P", str(cfg.sites_sftp_port), "-b", "-", "--", target]
 
 
 def build_env(cfg) -> dict:
@@ -273,7 +281,7 @@ def build_env(cfg) -> dict:
     return env
 
 
-def _check_config(cfg) -> None:
+def check_config(cfg) -> None:
     missing = [k for k, v in (("sftp_host", cfg.sites_sftp_host),
                               ("sftp_username", cfg.sites_sftp_username),
                               ("sftp_remote_path", cfg.sites_sftp_remote_path)) if not v]
@@ -287,6 +295,10 @@ def _check_config(cfg) -> None:
         missing.append("sftp_host_key_mode (pinned or tofu)")
     elif cfg.sites_host_key_mode == "pinned" and not cfg.sites_host_key_fingerprint:
         missing.append("sftp_host_key_fingerprint")
+    for key, value in (("sftp_host", cfg.sites_sftp_host),
+                       ("sftp_username", cfg.sites_sftp_username)):
+        if value and _BAD_TARGET.search(value):
+            missing.append(f"{key} (must not start with '-' or contain spaces or '@')")
     if missing:
         raise FetchError("bad_config", "missing or invalid [sites] " + ", ".join(missing))
     _check_remote_text(cfg.sites_sftp_remote_path, "sftp_remote_path")
@@ -335,7 +347,7 @@ def _matching_key(lines, pin: str) -> Optional[Tuple[str, str, str]]:
 def keyscan(cfg) -> List[Tuple[str, str, str]]:
     try:
         res = _run(["ssh-keyscan", "-T", "10", "-t", "ed25519,ecdsa,rsa",
-                    "-p", str(cfg.sites_sftp_port), cfg.sites_sftp_host],
+                    "-p", str(cfg.sites_sftp_port), "--", cfg.sites_sftp_host],
                    capture_output=True, text=True, timeout=30)
     except FileNotFoundError:
         raise FetchError("missing_tool", "ssh-keyscan not installed (openssh-clients)")
@@ -370,7 +382,13 @@ def ensure_known_hosts(cfg) -> Optional[str]:
     offered = keyscan(cfg)
     found = _matching_key(offered, pin)
     if not found:
-        fps = ", ".join(sorted({f"{t} {key_fingerprint(b)}" for _, t, b in offered}))
+        fps = []
+        for _, t, b in offered:
+            try:
+                fps.append(f"{t} {key_fingerprint(b)}")
+            except ValueError:  # binascii.Error: malformed key blob
+                fps.append(f"{t} (unreadable key)")
+        fps = ", ".join(sorted(set(fps)))
         raise FetchError("host_key_mismatch",
                          f"no host key matches the pinned fingerprint (server offers: {fps})")
     _write_atomic(kh, (" ".join(found) + "\n").encode("ascii"), mode=0o600)
@@ -393,8 +411,14 @@ def _classify(code: int, stderr: str, cfg) -> FetchError:
         return FetchError("host_key_changed", "the SFTP server presents a different host key")
     if "host key verification failed" in low or (cfg.sites_sftp_auth == "password" and code == 6):
         return FetchError("host_key_mismatch", detail)
-    if "permission denied" in low or (cfg.sites_sftp_auth == "password" and code == 5):
+    # ssh's own rejection reads "Permission denied (publickey,password)." or
+    # "Permission denied, please try again."; a bare "Permission denied" after
+    # login comes from the server's file permissions.
+    if ("permission denied (" in low or "permission denied, please" in low
+            or (cfg.sites_sftp_auth == "password" and code == 5)):
         return FetchError("auth_failed", "authentication rejected by the SFTP server")
+    if "permission denied" in low:
+        return FetchError("remote_permission", detail)
     if any(h in low for h in _TRANSIENT_HINTS):
         return FetchError("connect_failed", detail, transient=True)
     if "no such file" in low or "not found" in low:
@@ -444,6 +468,8 @@ def remote_stat(cfg, host_key_type: Optional[str] = None) -> Tuple[str, int]:
     if not entries:
         raise FetchError("remote_not_found", f"nothing at {target}")
     path, size = entries[0]
+    if _BAD_REMOTE_NAME.search(path):
+        raise FetchError("remote_bad_name", f"refusing remote file name {path!r}")
     if pattern and "/" not in path:
         path = base.rstrip("/") + "/" + path
     if size > cfg.sites_max_file_bytes:
@@ -463,9 +489,12 @@ def download(cfg, remote: str, dest: str, host_key_type: Optional[str] = None) -
 
 def check_connection(cfg) -> dict:
     """Connect, authenticate and stat the remote file. No state change."""
-    _check_config(cfg)
-    ensure_dirs(cfg)
-    key_type = ensure_known_hosts(cfg)
+    check_config(cfg)
+    try:
+        ensure_dirs(cfg)
+        key_type = ensure_known_hosts(cfg)
+    except OSError as exc:
+        raise FetchError("io_error", exc.strerror or str(exc))
     path, size = remote_stat(cfg, key_type)
     return {"remote": path, "size": size, "host_key_type": key_type or ""}
 
@@ -488,7 +517,7 @@ def _archive(cfg, data: bytes, sha: str, at: datetime) -> None:
     name = _archive_name(at, sha)
     for old in os.listdir(adir):
         m = ARCHIVE_RE.match(old)
-        if m and m.group(2) == sha[:8]:
+        if m and m.group(2) == sha[:8] and _sha256_file(os.path.join(adir, old)) == sha:
             os.replace(os.path.join(adir, old), os.path.join(adir, name))
             return
     _write_atomic(os.path.join(adir, name), data)
@@ -531,18 +560,30 @@ def accept_file(path: str, method: str, cfg, source_name: str = "",
         except sc.CatalogRejected as exc:
             return _record(cfg, status, now, method, "rejected", exc.reason, exc.detail,
                            source_name, sha)
-        _write_atomic(sc.current_path(cfg), data)
+        # Archive first: if it fails, current.csv and status.json still agree.
         _archive(cfg, data, sha, now)
+        _write_atomic(sc.current_path(cfg), data)
         status["current"] = _summary(catalog, source_name, now.isoformat(), now.isoformat())
         attempt = _record(cfg, status, now, method, "accepted", source_name=source_name,
                           sha256=sha, sites=catalog.counts["sites"])
-        cleanup_archive(cfg, now)
+        try:
+            cleanup_archive(cfg, now)
+        except OSError as exc:
+            log.warning("event=sites_archive_cleanup error=%s", exc)
         return attempt
     except OSError as exc:
         return _record(cfg, status, now, method, "failed", "io_error",
                        exc.strerror or str(exc), source_name, sha)
     finally:
         _clean_incoming(cfg)
+
+
+def log_attempt(attempt: dict, method: str, dry_run: bool = False, extra: str = "") -> None:
+    level = log.info if attempt["outcome"] in ("accepted", "unchanged", "valid") else log.error
+    level("event=sites_%s outcome=%s reason=%s source=%s sha8=%s sites=%s dry_run=%s%s",
+          method, attempt["outcome"], attempt.get("reason") or "-",
+          attempt.get("source_name") or "-", (attempt.get("source_sha256") or "")[:8] or "-",
+          attempt.get("sites", "-"), str(dry_run).lower(), extra)
 
 
 def validate_file(path: str, cfg, compare_current: bool = True) -> dict:
@@ -579,7 +620,7 @@ def fetch(cfg, dry_run: bool = False, retry: bool = True) -> dict:
     err: Optional[FetchError] = None
     ensure_dirs(cfg)
     try:
-        _check_config(cfg)
+        check_config(cfg)
     except FetchError as exc:
         err = exc
         tries = 0
@@ -600,10 +641,12 @@ def fetch(cfg, dry_run: bool = False, retry: bool = True) -> dict:
     name = os.path.basename(remote) if remote else ""
     if err is not None:
         _clean_incoming(cfg)
-        attempt = {"outcome": "failed", "reason": err.reason, "detail": _scrub(err.detail, cfg),
+        # An oversized file is the source's fault, like a validation failure.
+        outcome = "rejected" if err.reason == "too_large" else "failed"
+        attempt = {"outcome": outcome, "reason": err.reason, "detail": _scrub(err.detail, cfg),
                    "source_name": name, "source_sha256": ""}
         if not dry_run:
-            attempt = _record(cfg, read_status(cfg), _now(cfg), "sftp", "failed", err.reason,
+            attempt = _record(cfg, read_status(cfg), _now(cfg), "sftp", outcome, err.reason,
                               err.detail, name)
     elif dry_run:
         res = validate_file(dest, cfg)
@@ -615,11 +658,8 @@ def fetch(cfg, dry_run: bool = False, retry: bool = True) -> dict:
                    "sites": cat.counts["sites"] if cat else None}
     else:
         attempt = accept_file(dest, "sftp", cfg, source_name=name)
-    level = log.info if attempt["outcome"] in ("accepted", "unchanged", "valid") else log.error
-    level("event=sites_fetch outcome=%s reason=%s source=%s sha8=%s sites=%s dry_run=%s "
-          "duration=%.1fs", attempt["outcome"], attempt.get("reason") or "-", name or "-",
-          (attempt.get("source_sha256") or "")[:8] or "-", attempt.get("sites", "-"),
-          str(dry_run).lower(), time.monotonic() - started)
+    log_attempt(dict(attempt, source_name=name), "fetch", dry_run,
+                 " duration=%.1fs" % (time.monotonic() - started))
     return attempt
 
 
@@ -633,16 +673,21 @@ def history(cfg) -> List[dict]:
         names = os.listdir(adir)
     except OSError:
         return []
-    cur = sc.current_path(cfg)
-    cur_sha8 = _sha256_file(cur)[:8] if os.path.exists(cur) else ""
+    try:
+        cur_sha8 = _sha256_file(sc.current_path(cfg))[:8]
+    except OSError:
+        cur_sha8 = ""
     out = []
     for name in names:
         m = ARCHIVE_RE.match(name)
         if not m:
             continue
-        at = datetime.strptime(m.group(1), "%Y%m%dT%H%M%S")
-        out.append({"version": name, "at": at, "sha8": m.group(2),
-                    "size": os.path.getsize(os.path.join(adir, name)),
+        try:
+            at = datetime.strptime(m.group(1), "%Y%m%dT%H%M%S")
+            size = os.path.getsize(os.path.join(adir, name))
+        except (ValueError, OSError):  # bad timestamp, or removed meanwhile
+            continue
+        out.append({"version": name, "at": at, "sha8": m.group(2), "size": size,
                     "current": m.group(2) == cur_sha8})
     out.sort(key=lambda v: v["version"], reverse=True)
     return out

@@ -20,7 +20,7 @@
     <table class="kv-table">
         <tr><th>Active sites</th><td>{{ c.sites or 0 }}</td>
             <th>Networks</th><td>{{ c.networks or 0 }} ({{ c.networks_listed or 0 }} listed, {{ c.networks_gateway or 0 }} from gateway)</td></tr>
-        <tr><th>Rows</th><td>{{ c.rows or 0 }} ({{ c.rows_inactive or 0 }} not active)</td>
+        <tr><th>Rows</th><td>{{ c.rows or 0 }} ({{ c.rows_inactive or 0 }} not active, {{ c.rows_skipped or 0 }} ignored: no name or no network)</td>
             <th>Corrected / discarded</th><td>{{ c.corrected or 0 }} / {{ c.discarded or 0 }}</td></tr>
         <tr><th>Merged rows</th><td>{{ c.merged or 0 }}</td>
             <th>Ambiguous networks</th><td>{{ c.ambiguous or 0 }}</td></tr>

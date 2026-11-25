@@ -116,7 +116,7 @@ class QualityEntry:
         self.category = category
         self.site = site
         self.column = column
-        self.raw = raw
+        self.raw = (raw or "").translate(_CONTROL)[:200]
         self.detail = detail
         self.row = row
 
@@ -165,8 +165,13 @@ def _norm_header(value: str) -> str:
     return " ".join(value.replace("﻿", "").replace("\xa0", " ").split()).casefold()
 
 
+# C0/C1 control characters (ANSI escapes included): catalog values reach
+# root's terminal through the CLI.
+_CONTROL = dict.fromkeys(list(range(0x00, 0x20)) + list(range(0x7F, 0xA0)), " ")
+
+
 def _norm_text(value: str) -> str:
-    return " ".join((value or "").replace("\xa0", " ").split())
+    return " ".join((value or "").replace("\xa0", " ").translate(_CONTROL).split())
 
 
 def _settings(cfg) -> dict:
@@ -339,6 +344,9 @@ def _resolve_columns(header: list, st: dict, quality: list) -> dict:
 
 def parse_catalog(data: bytes, cfg) -> SiteCatalog:
     """Parse catalog bytes with the current mapping. Raises CatalogRejected."""
+    errors = cfg.sites_config_errors()
+    if errors:
+        raise CatalogRejected("bad_config", "; ".join(errors))
     st = _settings(cfg)
     sha = hashlib.sha256(data).hexdigest()
     # A UTF-8 byte-order mark is dropped whatever the configured encoding
@@ -357,7 +365,7 @@ def parse_catalog(data: bytes, cfg) -> SiteCatalog:
         raise CatalogRejected("empty", "file is empty")
     try:
         rows = list(csv.reader(io.StringIO(text, newline=""), delimiter=st["delimiter"]))
-    except csv.Error as exc:
+    except (csv.Error, TypeError) as exc:
         raise CatalogRejected("malformed", str(exc))
     if not rows:
         raise CatalogRejected("empty", "file is empty")
@@ -680,6 +688,8 @@ def load_current(cfg) -> "Tuple[Optional[SiteCatalog], str]":
         return None, str(exc)
     except OSError as exc:
         return None, f"unreadable: {exc.strerror}"
+    except Exception as exc:  # never take a report down because of the catalog
+        return None, f"error: {exc.__class__.__name__}: {exc}"
     with _cache_lock:
         _cache[path] = (key, catalog)
     return catalog, ""

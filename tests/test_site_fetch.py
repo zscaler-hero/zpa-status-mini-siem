@@ -57,7 +57,7 @@ class FakeRun:
     def __call__(self, argv, input=None, capture_output=True, text=True, env=None, timeout=None):
         self.calls.append({"argv": list(argv), "input": input, "env": env})
         if argv[0] == "ssh-keyscan":
-            out = "".join(f"[{argv[-1]}]:{argv[-2]} {t} {k}\n" for t, k in self.keys)
+            out = "".join(f"[{argv[-1]}]:{argv[argv.index("-p") + 1]} {t} {k}\n" for t, k in self.keys)
             return subprocess.CompletedProcess(argv, 0, out, "")
         if self.sftp_fail:
             fail = self.sftp_fail.pop(0)
@@ -107,7 +107,7 @@ def test_argv_password_mode(tmp_path):
               "HostKeyAlgorithms=ssh-ed25519", "GlobalKnownHostsFile=/dev/null",
               "HashKnownHosts=no", "UpdateHostKeys=no", "ServerAliveInterval=15"):
         assert o in argv
-    assert argv[-3:] == ["-b", "-", "zpa@sftp.example.test"]
+    assert argv[-4:] == ["-b", "-", "--", "zpa@sftp.example.test"]
     assert argv[argv.index("-P") + 1] == "2222"
     assert SECRET not in " ".join(argv)
     assert "-F" not in argv
@@ -439,3 +439,67 @@ def test_rollback_refused_when_invalid_under_current_mapping(tmp_path):
         res = sf.rollback(cfg, old[:8])
     assert (res["outcome"], res["reason"]) == ("rejected", "too_few_sites")
     assert _sha_current(cfg) == before
+
+
+def test_permission_denied_classification(tmp_path):
+    cfg = _cfg(tmp_path)
+    assert sf._classify(255, "zpa@h: Permission denied (publickey).", cfg).reason == "auth_failed"
+    err = sf._classify(1, 'remote open("/out/catalog.csv"): Permission denied', cfg)
+    assert err.reason == "remote_permission" and not err.transient
+
+
+@pytest.mark.parametrize("value", ["-oProxyCommand=sh", "zpa user", "a@b"])
+def test_target_option_injection_refused(tmp_path, value):
+    cfg = _cfg(tmp_path, sftp_username=value)
+    with pytest.raises(sf.FetchError) as exc:
+        sf.check_config(cfg)
+    assert exc.value.reason == "bad_config"
+
+
+def test_remote_bad_name_refused(tmp_path, fake):
+    cfg = _cfg(tmp_path, sftp_remote_path="/out", sftp_remote_pattern="*.csv")
+    fake(listing="-rw-r--r--    1 zpa  zpa  10 Nov 18 23:30 cat*\\.csv\n")
+    with pytest.raises(sf.FetchError) as exc:
+        sf.remote_stat(cfg)
+    assert exc.value.reason == "remote_bad_name" and not exc.value.transient
+
+
+def test_too_large_is_rejected(tmp_path, fake):
+    cfg = _cfg(tmp_path, max_file_mb="1")
+    fake(data=_good(), size=5 * 1024 * 1024)
+    with sf.StateLock(cfg):
+        res = sf.fetch(cfg)
+    assert (res["outcome"], res["reason"]) == ("rejected", "too_large")
+
+
+def test_scrub_masks_password_with_spaces(tmp_path):
+    secret = "pa  ss word"
+    cfg = _cfg(tmp_path, sftp_auth="password", sftp_password=secret)
+    assert secret not in sf._scrub("x" * 230 + secret + " tail", cfg)
+    assert "***" in sf._scrub("bad " + secret, cfg)
+
+
+def test_failed_archive_leaves_current_consistent(tmp_path, monkeypatch):
+    cfg = _cfg(tmp_path)
+    p = tmp_path / "v.csv"
+    p.write_bytes(_good(10))
+    with sf.StateLock(cfg):
+        sf.accept_file(str(p), "import", cfg)
+    before = _sha_current(cfg)
+
+    def boom(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(sf, "_archive", boom)
+    p.write_bytes(_good(11))
+    with sf.StateLock(cfg):
+        res = sf.accept_file(str(p), "import", cfg)
+    assert res["outcome"] == "failed" and _sha_current(cfg) == before
+    assert sf.read_status(cfg)["current"]["source_sha256"] == before
+
+
+def test_bad_settings_reported_not_raised(tmp_path):
+    cfg = _cfg(tmp_path, max_age_days="seven", delimiter="semicolon")
+    assert cfg.sites_max_age_days == 7
+    errors = cfg.sites_config_errors()
+    assert any("max_age_days" in e for e in errors) and any("delimiter" in e for e in errors)
+    assert sc.load_current(cfg)[0] is None

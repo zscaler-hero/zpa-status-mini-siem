@@ -490,7 +490,9 @@ sudo zpa-siem-ctl sites status
 sudo zpa-siem-ctl sites lookup 10.1.2.3 --trusted "Corporate"   # which site, which network
 ```
 
-To try it without SFTP, import a file by hand. A synthetic example is in
+Without an SFTP server yet, answer `none` to the SFTP host: no fetch timer
+is installed and the catalog is loaded by hand (validated the same way).
+To try it, import a file by hand. A synthetic example is in
 `samples/network-sites.example.csv` (25 sites, all the quirks above):
 
 ```bash
@@ -510,7 +512,13 @@ If no catalog can be loaded at report time the report is still produced, with
 `Site Match = catalog_unavailable`.
 
 The catalog stays on the server: it is never uploaded to the share nor
-offered for download by the dashboard.
+offered for download by the dashboard. Catalog values are treated as
+untrusted text: control characters are stripped, Excel cells are always
+written as text, and in the CSV a value starting with `=`, `+`, `-` or `@`
+gets a leading `'` so spreadsheet programs never run it as a formula.
+An invalid `[sites]` value never stops the nightly report: the rows get
+`catalog_unavailable` and `health`, `selftest` and `sites status` name the
+setting.
 
 ### Commands
 
@@ -994,6 +1002,7 @@ This creates a self-contained zip that can be installed on air-gapped servers wi
 | Catalog update rejected | Dashboard **Sites** page or `sites status` | The reason is recorded (`missing_column`, `too_few_sites`, `sites_dropped`...); the previous catalog is still used |
 | Fetch fails with `host_key_mismatch` / `host_key_changed` | `sudo zpa-siem-ctl sites test-connection` | The SFTP server key is not the pinned one: confirm the new fingerprint with its owner, then `install.sh --configure` |
 | Fetch fails with `auth_failed` | Same | Wrong password, or the public key is not authorized on the SFTP server |
+| Fetch fails with `remote_permission` / `remote_not_found` | Same | Logged in, but the file is not readable by that user or not at `sftp_remote_path` |
 | A row has the wrong site | `sudo zpa-siem-ctl sites lookup IP --trusted NAME` | Shows the winning network; check `sites quality` for the catalog entry |
 
 ### Debug a report manually

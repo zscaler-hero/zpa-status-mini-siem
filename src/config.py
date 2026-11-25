@@ -281,9 +281,47 @@ class Config:
     def _sites(self, key: str) -> str:
         return self._get("sites", key).strip()
 
+    def _sites_int(self, key: str) -> int:
+        """Integer [sites] setting; an invalid value falls back to the default.
+
+        A typo must not take the nightly report down: the fallback keeps
+        every caller working and `sites_config_errors` reports the value.
+        """
+        try:
+            return self._getint("sites", key)
+        except ValueError:
+            return int(DEFAULTS["sites"][key])
+
+    def _sites_bool(self, key: str) -> bool:
+        try:
+            return self._getbool("sites", key)
+        except ValueError:
+            return DEFAULTS["sites"][key] == "true"
+
+    def sites_config_errors(self) -> list:
+        """Human-readable problems in [sites] values that cannot be used as written."""
+        errors = []
+        for key, default in DEFAULTS["sites"].items():
+            if default.isdigit():
+                try:
+                    self._getint("sites", key)
+                except ValueError:
+                    errors.append(f"{key} must be a whole number (got {self._get('sites', key)!r})")
+            elif default in ("true", "false"):
+                try:
+                    self._getbool("sites", key)
+                except ValueError:
+                    errors.append(f"{key} must be true or false (got {self._get('sites', key)!r})")
+        if len(self.sites_delimiter) != 1:
+            errors.append(f"delimiter must be one character or 'tab' "
+                          f"(got {self._get('sites', 'delimiter')!r})")
+        if not self.sites_col_site_name or not self.sites_col_networks:
+            errors.append("col_site_name and col_networks are required")
+        return errors
+
     @property
     def sites_enabled(self) -> bool:
-        return self._getbool("sites", "enabled")
+        return self._sites_bool("enabled")
 
     @property
     def sites_dir(self) -> str:
@@ -295,7 +333,7 @@ class Config:
 
     @property
     def sites_sftp_port(self) -> int:
-        return self._getint("sites", "sftp_port")
+        return self._sites_int("sftp_port")
 
     @property
     def sites_sftp_username(self) -> str:
@@ -312,15 +350,15 @@ class Config:
 
     @property
     def sites_max_file_bytes(self) -> int:
-        return self._getint("sites", "max_file_mb") * 1024 * 1024
+        return self._sites_int("max_file_mb") * 1024 * 1024
 
     @property
     def sites_fetch_retries(self) -> int:
-        return max(0, self._getint("sites", "fetch_retries"))
+        return max(0, self._sites_int("fetch_retries"))
 
     @property
     def sites_fetch_retry_delay(self) -> int:
-        return max(0, self._getint("sites", "fetch_retry_delay_seconds"))
+        return max(0, self._sites_int("fetch_retry_delay_seconds"))
 
     @property
     def sites_sftp_auth(self) -> str:
@@ -345,7 +383,7 @@ class Config:
 
     @property
     def sites_sftp_timeout(self) -> int:
-        return self._getint("sites", "sftp_timeout")
+        return self._sites_int("sftp_timeout")
 
     @property
     def sites_fetch_schedule(self) -> str:
@@ -401,7 +439,7 @@ class Config:
 
     @property
     def sites_use_gateway_subnet(self) -> bool:
-        return self._getbool("sites", "use_gateway_subnet")
+        return self._sites_bool("use_gateway_subnet")
 
     @property
     def sites_active_status_values(self) -> list:
@@ -409,7 +447,7 @@ class Config:
 
     @property
     def sites_min_prefix_length(self) -> int:
-        return self._getint("sites", "min_prefix_length")
+        return self._sites_int("min_prefix_length")
 
     @property
     def sites_type_map(self) -> list:
@@ -429,16 +467,16 @@ class Config:
 
     @property
     def sites_min_sites(self) -> int:
-        return self._getint("sites", "min_sites")
+        return self._sites_int("min_sites")
 
     @property
     def sites_max_drop_pct(self) -> int:
-        return self._getint("sites", "max_drop_pct")
+        return self._sites_int("max_drop_pct")
 
     @property
     def sites_max_age_days(self) -> int:
-        return self._getint("sites", "max_age_days")
+        return self._sites_int("max_age_days")
 
     @property
     def sites_archive_retention_days(self) -> int:
-        return self._getint("sites", "archive_retention_days")
+        return self._sites_int("archive_retention_days")

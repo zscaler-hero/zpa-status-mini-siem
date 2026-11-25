@@ -499,28 +499,32 @@ def cmd_selftest(args, config: Config) -> int:
     else:
         import site_catalog
         import site_fetch
-        try:
-            site_fetch._check_config(config)
-            step("sites.config", True, f"{config.sites_sftp_auth} auth, host key "
-                                       f"{config.sites_host_key_mode}")
-        except site_fetch.FetchError as exc:
-            step("sites.config", False, exc.detail)
-        catalog, err = site_catalog.load_current(config)
-        stale = site_fetch.staleness(config)
-        if catalog is None:
-            step("sites.catalog", False, f"current catalog unavailable ({err})")
-        else:
-            step("sites.catalog", stale["state"] == "ok",
-                 f"{catalog.counts['sites']} sites, age {stale['age_days']:.1f} d "
-                 f"(max {config.sites_max_age_days})")
+        errors = config.sites_config_errors()
+        step("sites.settings", not errors, "; ".join(errors) or "values valid")
         if args.skip_sites:
             print("  [SKIP] --skip-sites flag set")
         else:
-            try:
-                info = site_fetch.check_connection(config)
-                step("sites.connection", True, f"{info['remote']} ({info['size']} bytes)")
-            except site_fetch.FetchError as exc:
-                step("sites.connection", False, f"{exc.reason}: {exc.detail}")
+            catalog, err = site_catalog.load_current(config)
+            stale = site_fetch.staleness(config)
+            if catalog is None:
+                step("sites.catalog", False, f"current catalog unavailable ({err})")
+            else:
+                step("sites.catalog", stale["state"] == "ok",
+                     f"{catalog.counts['sites']} sites, age {stale['age_days']:.1f} d "
+                     f"(max {config.sites_max_age_days})")
+            last = stale["last_attempt"]
+            if last and last.get("outcome") in ("rejected", "failed"):
+                step("sites.last_update", False,
+                     f"{last['outcome']} {last.get('reason', '')} at {last.get('at', '?')}")
+            if not config.sites_sftp_host:
+                print("  [SKIP] sites.connection: no SFTP source configured (import-only)")
+            else:
+                try:
+                    site_fetch.check_config(config)
+                    info = site_fetch.check_connection(config)
+                    step("sites.connection", True, f"{info['remote']} ({info['size']} bytes)")
+                except site_fetch.FetchError as exc:
+                    step("sites.connection", False, f"{exc.reason}: {exc.detail}")
 
     # 6. Share upload + remote cleanup
     print("\nShare upload:")

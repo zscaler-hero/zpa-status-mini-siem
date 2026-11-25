@@ -78,3 +78,14 @@ def test_reindex_writes_site_names(tmp_path):
     summary = json.loads((reports / "zpa-report-2026-11-10.summary.json").read_text())
     assert summary["site_names"] == ["A", "B"]
     assert summary["usernames"] == ["a@x", "b@x"]
+
+
+def test_health_flags_catalog_unusable_after_mapping_change(tmp_path):
+    cfg = _cfg(tmp_path)
+    _ctl(cfg, "sites", "import", SAMPLE_CATALOG)
+    with open(cfg) as f:
+        text = f.read()
+    with open(cfg, "w") as f:
+        f.write(text.replace("[sites]\n", "[sites]\ncol_site_name = no_such_column\n"))
+    r = _ctl(cfg, "health")
+    assert r.returncode == 1 and "UNUSABLE" in r.stdout

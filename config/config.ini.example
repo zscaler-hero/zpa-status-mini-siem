@@ -113,6 +113,8 @@ enabled = false
 # known_hosts, incoming/
 sites_dir = /opt/zpa-siem/sites
 # --- SFTP source (fetched daily by zpa-sites-fetch.timer) ---
+# Empty sftp_host = manual mode: no daily fetch, load with
+# `zpa-siem-ctl sites import FILE`.
 sftp_host =
 sftp_port = 22
 sftp_username =

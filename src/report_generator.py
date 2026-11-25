@@ -30,7 +30,7 @@ from session_parser import (
 )
 from config import Config
 from site_catalog import load_current as load_current_catalog
-from site_enrichment import enrich_sessions, report_columns
+from site_enrichment import SITE_COLUMNS, enrich_sessions, report_columns
 from app_logger import setup_logging, get_logger
 
 log = get_logger(__name__)
@@ -90,6 +90,8 @@ def generate_excel(sessions: list, output_path: str, columns: list = None) -> No
         for i, col_name in enumerate(columns):
             value = session[col_name]
             c = WriteOnlyCell(ws, value=value)
+            if c.data_type == "f":  # text starting with "=": keep it text
+                c.data_type = "s"
             c.border = thin_border
             c.alignment = data_alignments[i]
             if is_active:
@@ -112,7 +114,17 @@ def generate_excel(sessions: list, output_path: str, columns: list = None) -> No
     wb.save(output_path)
 
 
-# --- JSON generation ---
+# --- CSV generation ---
+
+# A cell starting with one of these is a formula for Excel (CSV injection).
+# Site values come from a third-party file, so they are neutralized.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_safe(value):
+    if isinstance(value, str) and value.startswith(_FORMULA_START):
+        return "'" + value
+    return value
 
 
 def generate_csv(sessions: list, output_path: str, columns: list = None) -> None:
@@ -123,7 +135,12 @@ def generate_csv(sessions: list, output_path: str, columns: list = None) -> None
             f, fieldnames=columns or REPORT_COLUMNS, delimiter=";", extrasaction="ignore"
         )
         writer.writeheader()
-        writer.writerows(sessions)
+        safe = [c for c in (columns or ()) if c in SITE_COLUMNS]
+        if not safe:
+            writer.writerows(sessions)
+            return
+        for s in sessions:
+            writer.writerow({**s, **{c: _csv_safe(s.get(c)) for c in safe}})
 
 
 def _session_to_json_row(s: dict) -> dict:

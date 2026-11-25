@@ -151,6 +151,7 @@ def _import(args, config) -> int:
     with sf.StateLock(config):
         attempt = sf.accept_file(args.file, "import", config,
                                  source_name=os.path.basename(args.file))
+    sf.log_attempt(attempt, "import")
     return _print_attempt(attempt)
 
 
@@ -300,6 +301,7 @@ def _history(args, config) -> int:
 def _rollback(args, config) -> int:
     with sf.StateLock(config):
         attempt = sf.rollback(config, args.version)
+    sf.log_attempt(attempt, "rollback")
     return _print_attempt(attempt)
 
 
@@ -327,7 +329,15 @@ def health_lines(config):
         lines.append(f"Sites catalog: {d['state'].upper()} (checked "
                      f"{_fmt_at(cur.get('checked_at'))}, age {d['age_days']:.1f} d, "
                      f"max {d['max_age_days']} d, {(cur.get('counts') or {}).get('sites', '?')} sites)")
+    ok = d["state"] == "ok"
+    if d["state"] != "missing":
+        # The file exists, but reports can only use it if it still parses
+        # with the current settings (e.g. after a column mapping change).
+        catalog, err = sc.load_current(config)
+        if catalog is None:
+            ok = False
+            lines.append(f"  UNUSABLE with the current settings: {err}")
     last = d["attempts"][0] if d["attempts"] else None
     if last and last.get("outcome") in ("rejected", "failed"):
         lines.append(f"  last attempt: {_attempt_line(last)}")
-    return d["state"] == "ok", lines
+    return ok, lines

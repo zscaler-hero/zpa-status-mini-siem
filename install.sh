@@ -74,6 +74,19 @@ validate_schedule() {
     [[ "$schedule" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]]
 }
 
+# Whole number within [min, max].
+validate_int_range() {
+    local value="$1" min="$2" max="$3"
+    [[ "$value" =~ ^[0-9]+$ ]] && [ "$value" -ge "$min" ] && [ "$value" -le "$max" ]
+}
+
+# SFTP host or user: positional arguments of sftp/ssh-keyscan, so no
+# leading "-" (option injection), no whitespace, no "@".
+validate_ssh_word() {
+    local value="$1"
+    [[ -n "$value" && "$value" != -* && ! "$value" =~ [[:space:]@] ]]
+}
+
 # Dashboard password policy: at least 12 characters and at least 3 of the
 # 4 character classes (lowercase, uppercase, digits, symbols).
 validate_password_strength() {
@@ -316,7 +329,7 @@ case "${1:-}" in
             info "Configuration ($CONFIG_FILE):"
             python3 -c "
 import configparser
-c = configparser.ConfigParser()
+c = configparser.RawConfigParser()
 c.read('$CONFIG_FILE')
 for section in c.sections():
     print(f'  [{section}]')
@@ -643,78 +656,96 @@ done
 CFG_SITES_GENERATE_KEY=false
 
 if [ "$CFG_SITES_ENABLED" = true ]; then
+    info "Answer none (or leave empty) to load the catalog only by hand (zpa-siem-ctl sites import)."
     while true; do
-        prompt CFG_SITES_SFTP_HOST "SFTP host (name or IP)" "$EXISTING_SITES_SFTP_HOST"
-        [ -n "$CFG_SITES_SFTP_HOST" ] && break
-        warn "The SFTP host is required."
+        prompt CFG_SITES_SFTP_HOST "SFTP host (name or IP; none = manual import only)" "$EXISTING_SITES_SFTP_HOST"
+        [ "$CFG_SITES_SFTP_HOST" = "none" ] && CFG_SITES_SFTP_HOST=""
+        [ -z "$CFG_SITES_SFTP_HOST" ] && break
+        validate_ssh_word "$CFG_SITES_SFTP_HOST" && break
+        warn "Invalid host: no spaces, no '@', not starting with '-'."
     done
-    while true; do
-        prompt CFG_SITES_SFTP_PORT "SFTP port" "$EXISTING_SITES_SFTP_PORT"
-        validate_port "$CFG_SITES_SFTP_PORT" && break
-        warn "Invalid port: $CFG_SITES_SFTP_PORT (must be 1-65535)"
-    done
-    prompt CFG_SITES_SFTP_USERNAME "SFTP username" "$EXISTING_SITES_SFTP_USERNAME"
-    while true; do
-        prompt CFG_SITES_SFTP_REMOTE_PATH "Remote file path (or directory, when a file name pattern is used)" "$EXISTING_SITES_SFTP_REMOTE_PATH"
-        prompt CFG_SITES_SFTP_REMOTE_PATTERN "File name pattern, newest match is used (e.g. Network*.csv; empty = exact path)" "$EXISTING_SITES_SFTP_REMOTE_PATTERN"
-        if [[ -z "$CFG_SITES_SFTP_REMOTE_PATH" || "$CFG_SITES_SFTP_REMOTE_PATH$CFG_SITES_SFTP_REMOTE_PATTERN" == *'"'* || "$CFG_SITES_SFTP_REMOTE_PATTERN" == */* ]]; then
-            warn "A remote path is required; no double quotes; the pattern is a file name without '/'."
-            continue
-        fi
-        break
-    done
-    while true; do
-        prompt CFG_SITES_SFTP_AUTH "Authentication (key/password)" "$EXISTING_SITES_SFTP_AUTH"
-        [[ "$CFG_SITES_SFTP_AUTH" == "key" || "$CFG_SITES_SFTP_AUTH" == "password" ]] && break
-        warn "Answer key or password."
-    done
-    if [ "$CFG_SITES_SFTP_AUTH" = "key" ]; then
-        prompt CFG_SITES_SFTP_KEY_FILE "Private key file" "$EXISTING_SITES_SFTP_KEY_FILE"
-        if [ ! -f "$CFG_SITES_SFTP_KEY_FILE" ]; then
-            prompt_yesno CFG_SITES_GENERATE_KEY "Key not found. Generate a new ed25519 key pair there? (yes/no)" "yes"
-            [ "$CFG_SITES_GENERATE_KEY" = true ] || warn "Copy the private key to $CFG_SITES_SFTP_KEY_FILE (mode 0600) before the first fetch."
-        fi
-        CFG_SITES_SFTP_PASSWORD=""
-    else
-        sites_pass_hint=""
-        [ -n "$EXISTING_SITES_SFTP_PASSWORD" ] && sites_pass_hint=" (Enter to keep current)"
-        read -rsp "  SFTP password${sites_pass_hint}: " CFG_SITES_SFTP_PASSWORD
-        echo
-        if [ -z "$CFG_SITES_SFTP_PASSWORD" ] && [ -n "$EXISTING_SITES_SFTP_PASSWORD" ]; then
-            CFG_SITES_SFTP_PASSWORD="$EXISTING_SITES_SFTP_PASSWORD"
-        fi
-    fi
-    while true; do
-        prompt CFG_SITES_SFTP_HOST_KEY_MODE "Host key check: pinned (fingerprint from the customer) or tofu (trust on first use)" "$EXISTING_SITES_SFTP_HOST_KEY_MODE"
-        [[ "$CFG_SITES_SFTP_HOST_KEY_MODE" == "pinned" || "$CFG_SITES_SFTP_HOST_KEY_MODE" == "tofu" ]] && break
-        warn "Answer pinned or tofu."
-    done
-    if [ "$CFG_SITES_SFTP_HOST_KEY_MODE" = "pinned" ]; then
+    if [ -n "$CFG_SITES_SFTP_HOST" ]; then
         while true; do
-            prompt CFG_SITES_SFTP_HOST_KEY_FINGERPRINT "Host key fingerprint SHA256:... (Enter on empty to scan the server)" "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT"
-            if [ -n "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT" ]; then
-                break
-            fi
-            info "Keys offered by ${CFG_SITES_SFTP_HOST}:${CFG_SITES_SFTP_PORT}:"
-            if ! scan_host_fingerprints "$CFG_SITES_SFTP_HOST" "$CFG_SITES_SFTP_PORT" | sed 's/^/      /'; then
-                warn "Could not scan the server."
-            fi
-            warn "Paste the fingerprint ONLY if it matches the one given by the server owner."
+            prompt CFG_SITES_SFTP_PORT "SFTP port" "$EXISTING_SITES_SFTP_PORT"
+            validate_port "$CFG_SITES_SFTP_PORT" && break
+            warn "Invalid port: $CFG_SITES_SFTP_PORT (must be 1-65535)"
         done
-    else
-        CFG_SITES_SFTP_HOST_KEY_FINGERPRINT=""
+        while true; do
+            prompt CFG_SITES_SFTP_USERNAME "SFTP username" "$EXISTING_SITES_SFTP_USERNAME"
+            validate_ssh_word "$CFG_SITES_SFTP_USERNAME" && break
+            warn "The username is required: no spaces, no '@', not starting with '-'."
+        done
+        while true; do
+            prompt CFG_SITES_SFTP_REMOTE_PATH "Remote file path (or directory, when a file name pattern is used)" "$EXISTING_SITES_SFTP_REMOTE_PATH"
+            prompt CFG_SITES_SFTP_REMOTE_PATTERN "File name pattern, newest match is used (e.g. Network*.csv; empty = exact path)" "$EXISTING_SITES_SFTP_REMOTE_PATTERN"
+            if [[ -z "$CFG_SITES_SFTP_REMOTE_PATH" || "$CFG_SITES_SFTP_REMOTE_PATH$CFG_SITES_SFTP_REMOTE_PATTERN" == *['"\\']* || "$CFG_SITES_SFTP_REMOTE_PATTERN" == */* ]]; then
+                warn "A remote path is required; no double quotes or backslashes; the pattern is a file name without '/'."
+                continue
+            fi
+            break
+        done
+        while true; do
+            prompt CFG_SITES_SFTP_AUTH "Authentication (key/password)" "$EXISTING_SITES_SFTP_AUTH"
+            [[ "$CFG_SITES_SFTP_AUTH" == "key" || "$CFG_SITES_SFTP_AUTH" == "password" ]] && break
+            warn "Answer key or password."
+        done
+        if [ "$CFG_SITES_SFTP_AUTH" = "key" ]; then
+            prompt CFG_SITES_SFTP_KEY_FILE "Private key file" "$EXISTING_SITES_SFTP_KEY_FILE"
+            if [ ! -f "$CFG_SITES_SFTP_KEY_FILE" ]; then
+                prompt_yesno CFG_SITES_GENERATE_KEY "Key not found. Generate a new ed25519 key pair there? (yes/no)" "yes"
+                [ "$CFG_SITES_GENERATE_KEY" = true ] || warn "Copy the private key to $CFG_SITES_SFTP_KEY_FILE (mode 0600) before the first fetch."
+            fi
+            CFG_SITES_SFTP_PASSWORD=""
+        else
+            sites_pass_hint=""
+            [ -n "$EXISTING_SITES_SFTP_PASSWORD" ] && sites_pass_hint=" (Enter to keep current)"
+            read -rsp "  SFTP password${sites_pass_hint}: " CFG_SITES_SFTP_PASSWORD
+            echo
+            if [ -z "$CFG_SITES_SFTP_PASSWORD" ] && [ -n "$EXISTING_SITES_SFTP_PASSWORD" ]; then
+                CFG_SITES_SFTP_PASSWORD="$EXISTING_SITES_SFTP_PASSWORD"
+            fi
+        fi
+        while true; do
+            prompt CFG_SITES_SFTP_HOST_KEY_MODE "Host key check: pinned (fingerprint from the customer) or tofu (trust on first use)" "$EXISTING_SITES_SFTP_HOST_KEY_MODE"
+            [[ "$CFG_SITES_SFTP_HOST_KEY_MODE" == "pinned" || "$CFG_SITES_SFTP_HOST_KEY_MODE" == "tofu" ]] && break
+            warn "Answer pinned or tofu."
+        done
+        if [ "$CFG_SITES_SFTP_HOST_KEY_MODE" = "pinned" ]; then
+            while true; do
+                prompt CFG_SITES_SFTP_HOST_KEY_FINGERPRINT "Host key fingerprint SHA256:... (Enter on empty to scan the server)" "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT"
+                if [ -n "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT" ]; then
+                    break
+                fi
+                info "Keys offered by ${CFG_SITES_SFTP_HOST}:${CFG_SITES_SFTP_PORT}:"
+                if ! scan_host_fingerprints "$CFG_SITES_SFTP_HOST" "$CFG_SITES_SFTP_PORT" | sed 's/^/      /'; then
+                    warn "Could not scan the server."
+                fi
+                warn "Paste the fingerprint ONLY if it matches the one given by the server owner."
+                prompt_yesno SITES_PIN_LATER "No fingerprint yet: continue and set it later with --configure? (yes/no)" "no"
+                if [ "$SITES_PIN_LATER" = true ]; then
+                    warn "The daily fetch fails (bad_config) until the fingerprint is set."
+                    break
+                fi
+            done
+        else
+            CFG_SITES_SFTP_HOST_KEY_FINGERPRINT=""
+        fi
+        while true; do
+            prompt CFG_SITES_FETCH_SCHEDULE "Daily fetch time (HH:MM, before the 00:05 report)" "$EXISTING_SITES_FETCH_SCHEDULE"
+            validate_schedule "$CFG_SITES_FETCH_SCHEDULE" && break
+            warn "Invalid time: $CFG_SITES_FETCH_SCHEDULE (HH:MM)"
+        done
     fi
-    while true; do
-        prompt CFG_SITES_FETCH_SCHEDULE "Daily fetch time (HH:MM, before the 00:05 report)" "$EXISTING_SITES_FETCH_SCHEDULE"
-        validate_schedule "$CFG_SITES_FETCH_SCHEDULE" && break
-        warn "Invalid time: $CFG_SITES_FETCH_SCHEDULE (HH:MM)"
-    done
     prompt CFG_SITES_TRUSTED_NETWORKS "Trusted Network names that enable the lookup (comma separated, empty = any)" "$EXISTING_SITES_TRUSTED_NETWORKS"
 
     prompt_yesno SITES_ADVANCED "Review catalog columns and thresholds? (yes/no)" "no"
     if [ "$SITES_ADVANCED" = true ]; then
         prompt CFG_SITES_ENCODING "File encoding" "$CFG_SITES_ENCODING"
-        prompt CFG_SITES_DELIMITER "Field delimiter (, ; or tab)" "$CFG_SITES_DELIMITER"
+        while true; do
+            prompt CFG_SITES_DELIMITER "Field delimiter (, ; or tab)" "$CFG_SITES_DELIMITER"
+            [[ ${#CFG_SITES_DELIMITER} -eq 1 || "$CFG_SITES_DELIMITER" == "tab" ]] && break
+            warn "One character, or the word tab."
+        done
         prompt CFG_SITES_COL_NETWORKS "Network columns (comma separated)" "$CFG_SITES_COL_NETWORKS"
         prompt CFG_SITES_COL_SITE_NAME "Site name column" "$CFG_SITES_COL_SITE_NAME"
         prompt CFG_SITES_COL_SITE_TYPE "Site type columns (first non-empty wins)" "$CFG_SITES_COL_SITE_TYPE"
@@ -726,10 +757,26 @@ if [ "$CFG_SITES_ENABLED" = true ]; then
         prompt CFG_SITES_COL_MASK "Subnet mask column" "$CFG_SITES_COL_MASK"
         prompt_yesno CFG_SITES_USE_GATEWAY_SUBNET "Also use the gateway + mask subnet? (yes/no)" \
             "$([ "$CFG_SITES_USE_GATEWAY_SUBNET" = "true" ] && echo "yes" || echo "no")"
-        prompt CFG_SITES_MIN_PREFIX_LENGTH "Shortest accepted prefix (e.g. 16 = /16)" "$CFG_SITES_MIN_PREFIX_LENGTH"
-        prompt CFG_SITES_MIN_SITES "Reject a catalog with fewer sites than" "$CFG_SITES_MIN_SITES"
-        prompt CFG_SITES_MAX_DROP_PCT "Reject a catalog losing more than this % of sites" "$CFG_SITES_MAX_DROP_PCT"
-        prompt CFG_SITES_MAX_AGE_DAYS "Warn when the catalog is older than (days)" "$CFG_SITES_MAX_AGE_DAYS"
+        while true; do
+            prompt CFG_SITES_MIN_PREFIX_LENGTH "Shortest accepted prefix (e.g. 16 = /16)" "$CFG_SITES_MIN_PREFIX_LENGTH"
+            validate_int_range "$CFG_SITES_MIN_PREFIX_LENGTH" 8 32 && break
+            warn "Enter a whole number between 8 and 32."
+        done
+        while true; do
+            prompt CFG_SITES_MIN_SITES "Reject a catalog with fewer sites than" "$CFG_SITES_MIN_SITES"
+            validate_int_range "$CFG_SITES_MIN_SITES" 1 1000000 && break
+            warn "Enter a whole number between 1 and 1000000."
+        done
+        while true; do
+            prompt CFG_SITES_MAX_DROP_PCT "Reject a catalog losing more than this % of sites" "$CFG_SITES_MAX_DROP_PCT"
+            validate_int_range "$CFG_SITES_MAX_DROP_PCT" 0 100 && break
+            warn "Enter a whole number between 0 and 100."
+        done
+        while true; do
+            prompt CFG_SITES_MAX_AGE_DAYS "Warn when the catalog is older than (days)" "$CFG_SITES_MAX_AGE_DAYS"
+            validate_int_range "$CFG_SITES_MAX_AGE_DAYS" 1 365 && break
+            warn "Enter a whole number between 1 and 365."
+        done
     fi
 fi
 
@@ -764,11 +811,15 @@ if [ "$CFG_SHARE_ENABLED" = true ]; then
 fi
 echo -e "  Site enrichment: ${BOLD}$CFG_SITES_ENABLED${NC}"
 if [ "$CFG_SITES_ENABLED" = true ]; then
+  if [ -z "$CFG_SITES_SFTP_HOST" ]; then
+    echo -e "  Catalog source: ${BOLD}manual import only${NC} (zpa-siem-ctl sites import FILE)"
+  else
     sites_src="${CFG_SITES_SFTP_REMOTE_PATH}"
     [ -n "$CFG_SITES_SFTP_REMOTE_PATTERN" ] && sites_src="${sites_src%/}/${CFG_SITES_SFTP_REMOTE_PATTERN} (newest)"
     echo -e "  Catalog SFTP:   ${BOLD}${CFG_SITES_SFTP_USERNAME}@${CFG_SITES_SFTP_HOST}:${CFG_SITES_SFTP_PORT} ${sites_src}${NC}"
     echo -e "  Catalog auth:   ${BOLD}${CFG_SITES_SFTP_AUTH}${NC}, host key ${BOLD}${CFG_SITES_SFTP_HOST_KEY_MODE}${NC}"
     echo -e "  Catalog fetch:  ${BOLD}daily at ${CFG_SITES_FETCH_SCHEDULE}${NC}"
+  fi
 fi
 echo
 
@@ -1057,6 +1108,8 @@ enabled = $CFG_SITES_ENABLED
 # State directory: current.csv, status.json, archive/, known_hosts
 sites_dir = $SITES_DIR
 # --- SFTP source (fetched daily by zpa-sites-fetch.timer) ---
+# Empty sftp_host = manual mode: no daily fetch, load with
+# `zpa-siem-ctl sites import FILE`.
 sftp_host = $CFG_SITES_SFTP_HOST
 sftp_port = $CFG_SITES_SFTP_PORT
 sftp_username = $CFG_SITES_SFTP_USERNAME
@@ -1184,8 +1237,8 @@ else
     info "Dashboard disabled."
 fi
 
-# Site catalog fetch timer (only when site enrichment is enabled)
-if [ "$CFG_SITES_ENABLED" = true ]; then
+# Site catalog fetch timer (only when site enrichment has an SFTP source)
+if [ "$CFG_SITES_ENABLED" = true ] && [ -n "$CFG_SITES_SFTP_HOST" ]; then
     cp "$SCRIPT_DIR/config/zpa-sites-fetch.service" /etc/systemd/system/zpa-sites-fetch.service
     sed "s/__FETCH_SCHEDULE__/${CFG_SITES_FETCH_SCHEDULE}/" "$SCRIPT_DIR/config/zpa-sites-fetch.timer" \
         > /etc/systemd/system/zpa-sites-fetch.timer
@@ -1210,7 +1263,10 @@ else
         systemctl disable zpa-sites-fetch.timer 2>/dev/null || true
         rm -f /etc/systemd/system/zpa-sites-fetch.service /etc/systemd/system/zpa-sites-fetch.timer
         systemctl daemon-reload
-        info "Site enrichment disabled: fetch timer removed (catalog kept in $SITES_DIR)."
+        info "Daily catalog fetch removed (catalog kept in $SITES_DIR)."
+    fi
+    if [ "$CFG_SITES_ENABLED" = true ]; then
+        info "Manual catalog mode: zpa-siem-ctl sites import FILE (validated before use)."
     fi
 fi
 
