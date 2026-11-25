@@ -9,6 +9,7 @@
 #   - systemd timer for daily report generation
 #   - HTTPS certificate for web dashboard (CA-issued or self-signed)
 #   - systemd service for web dashboard
+#   - optional site enrichment: daily SFTP fetch of the network catalog
 #
 # Usage:
 #   sudo bash install.sh              # Full interactive install
@@ -28,6 +29,7 @@ CONFIG_FILE="$INSTALL_DIR/config.ini"
 CERT_DIR="$INSTALL_DIR/certs"
 VENV_DIR="$INSTALL_DIR/venv"
 REPORTS_DIR="$INSTALL_DIR/reports"
+SITES_DIR="$INSTALL_DIR/sites"
 
 # ---------- colors ----------
 
@@ -83,6 +85,33 @@ validate_password_strength() {
     [[ "$pw" =~ [0-9] ]] && classes=$((classes + 1))
     [[ "$pw" =~ [^a-zA-Z0-9] ]] && classes=$((classes + 1))
     [ "$classes" -ge 3 ]
+}
+
+# SFTP host key fingerprints (SHA256) offered by host:port, one per line.
+scan_host_fingerprints() {
+    local host="$1" port="$2"
+    ssh-keyscan -T 10 -t ed25519,ecdsa,rsa -p "$port" "$host" 2>/dev/null \
+        | ssh-keygen -E sha256 -lf - 2>/dev/null
+}
+
+# sshpass is needed for password authentication (SCP share, SFTP catalog).
+ensure_sshpass() {
+    if command -v sshpass &>/dev/null; then
+        success "sshpass already installed."
+    elif command -v dnf &>/dev/null; then
+        info "Installing sshpass (required for password authentication)..."
+        if dnf install -y sshpass &>/dev/null; then
+            success "sshpass installed."
+        elif dnf install -y epel-release &>/dev/null && dnf install -y sshpass &>/dev/null; then
+            success "sshpass installed (via EPEL)."
+        else
+            warn "Could not install sshpass automatically."
+            warn "Install manually: dnf install epel-release && dnf install sshpass"
+            warn "Until then, password authentication will fail at runtime."
+        fi
+    else
+        warn "dnf not found: install sshpass manually for password authentication."
+    fi
 }
 
 # ---------- HTTPS certificate helpers ----------
@@ -255,7 +284,7 @@ load_existing_config() {
             printf -v "$key" '%s' "$val"
         done < <(python3 -c "
 import configparser, shlex
-c = configparser.ConfigParser()
+c = configparser.RawConfigParser()
 c.read('$CONFIG_FILE')
 for section in c.sections():
     for key, val in c.items(section):
@@ -276,7 +305,13 @@ case "${1:-}" in
         echo -e "  rsyslog:        $(systemctl is-active rsyslog 2>/dev/null || echo 'not found')"
         echo -e "  zpa-report.timer: $(systemctl is-active zpa-report.timer 2>/dev/null || echo 'not found')"
         echo -e "  zpa-dashboard:  $(systemctl is-active zpa-dashboard 2>/dev/null || echo 'not found')"
+        echo -e "  zpa-sites-fetch.timer: $(systemctl is-active zpa-sites-fetch.timer 2>/dev/null || echo 'not installed')"
         echo
+        if systemctl is-enabled --quiet zpa-sites-fetch.timer 2>/dev/null && command -v zpa-siem-ctl &>/dev/null; then
+            info "Site catalog:"
+            zpa-siem-ctl sites status 2>/dev/null | head -n 6 | sed 's/^/    /' || true
+            echo
+        fi
         if [ -f "$CONFIG_FILE" ]; then
             info "Configuration ($CONFIG_FILE):"
             python3 -c "
@@ -321,7 +356,7 @@ for section in c.sections():
         echo
         warn "This will remove:"
         echo "    - $INSTALL_DIR (application, config, reports, certs)"
-        echo "    - systemd units (zpa-report, zpa-dashboard)"
+        echo "    - systemd units (zpa-report, zpa-dashboard, zpa-sites-fetch)"
         echo "    - /etc/rsyslog.d/10-zpa.conf"
         echo "    - /etc/logrotate.d/zpa"
         echo "    - /etc/logrotate.d/zpa-siem-app"
@@ -332,19 +367,34 @@ for section in c.sections():
             exit 0
         fi
         echo
+        KEEP_SITES=false
+        if [ -d "$SITES_DIR" ]; then
+            read -rp "  Keep the site catalog and its history in $SITES_DIR? [yes]: " keep_sites
+            keep_sites="${keep_sites:-yes}"
+            [[ "$keep_sites" == "yes" || "$keep_sites" == "y" ]] && KEEP_SITES=true
+        fi
         systemctl stop zpa-report.timer 2>/dev/null || true
         systemctl stop zpa-dashboard 2>/dev/null || true
+        systemctl stop zpa-sites-fetch.timer 2>/dev/null || true
         systemctl disable zpa-report.timer 2>/dev/null || true
         systemctl disable zpa-dashboard 2>/dev/null || true
+        systemctl disable zpa-sites-fetch.timer 2>/dev/null || true
         rm -f /etc/systemd/system/zpa-report.service
         rm -f /etc/systemd/system/zpa-report.timer
         rm -f /etc/systemd/system/zpa-dashboard.service
+        rm -f /etc/systemd/system/zpa-sites-fetch.service
+        rm -f /etc/systemd/system/zpa-sites-fetch.timer
         systemctl daemon-reload
         rm -f /etc/rsyslog.d/10-zpa.conf
         rm -f /etc/logrotate.d/zpa
         rm -f /etc/logrotate.d/zpa-siem-app
         rm -f /usr/local/bin/zpa-siem-ctl
-        rm -rf "$INSTALL_DIR"
+        if [ "$KEEP_SITES" = true ]; then
+            find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name sites -exec rm -rf {} +
+            info "Site catalog kept in $SITES_DIR."
+        else
+            rm -rf "$INSTALL_DIR"
+        fi
         success "ZPA Status Mini-SIEM uninstalled."
         info "Syslog logs in /var/log/zpa/ and application logs in /var/log/zpa-siem/ were preserved."
         exit 0
@@ -416,6 +466,42 @@ EXISTING_SHARE_SCP_PORT=""
 EXISTING_SHARE_SCP_PATH=""
 EXISTING_SHARE_SCP_USERNAME=""
 EXISTING_SHARE_SCP_PASSWORD=""
+EXISTING_SITES_ENABLED="false"
+EXISTING_SITES_SFTP_HOST=""
+EXISTING_SITES_SFTP_PORT="22"
+EXISTING_SITES_SFTP_USERNAME=""
+EXISTING_SITES_SFTP_REMOTE_PATH=""
+EXISTING_SITES_SFTP_REMOTE_PATTERN=""
+EXISTING_SITES_SFTP_AUTH="key"
+EXISTING_SITES_SFTP_KEY_FILE="$SITES_DIR/id_sites"
+EXISTING_SITES_SFTP_PASSWORD=""
+EXISTING_SITES_SFTP_HOST_KEY_MODE="pinned"
+EXISTING_SITES_SFTP_HOST_KEY_FINGERPRINT=""
+EXISTING_SITES_SFTP_TIMEOUT="60"
+EXISTING_SITES_FETCH_SCHEDULE="23:30"
+EXISTING_SITES_MAX_FILE_MB="20"
+EXISTING_SITES_FETCH_RETRIES="3"
+EXISTING_SITES_FETCH_RETRY_DELAY_SECONDS="300"
+EXISTING_SITES_ENCODING="cp1252"
+EXISTING_SITES_DELIMITER=","
+EXISTING_SITES_COL_NETWORKS="u_classe_indirizzamento_filiale, u_classe_filiale"
+EXISTING_SITES_COL_SITE_NAME="u_denominazione"
+EXISTING_SITES_COL_SITE_TYPE="u_sede_filiale_recapito, u_tipologia_filiale"
+EXISTING_SITES_COL_STATUS="u_status"
+EXISTING_SITES_COL_CITY="u_comune"
+EXISTING_SITES_COL_REGION="u_regione_geografica"
+EXISTING_SITES_COL_ADDRESS="u_indirizzo"
+EXISTING_SITES_COL_GATEWAY="u_default_gateway"
+EXISTING_SITES_COL_MASK="u_subnet_mask"
+EXISTING_SITES_USE_GATEWAY_SUBNET="true"
+EXISTING_SITES_ACTIVE_STATUS_VALUES="Attiva"
+EXISTING_SITES_MIN_PREFIX_LENGTH="16"
+EXISTING_SITES_SITE_TYPE_MAP="filiale:Filiale, filiali:Filiale, sede:Sede, sede direzionale:Sede Direzionale, recapito:Recapito, atm remoto:ATM, atm:ATM, polo affari:Polo Affari"
+EXISTING_SITES_TRUSTED_NETWORKS=""
+EXISTING_SITES_MIN_SITES="50"
+EXISTING_SITES_MAX_DROP_PCT="30"
+EXISTING_SITES_MAX_AGE_DAYS="7"
+EXISTING_SITES_ARCHIVE_RETENTION_DAYS="30"
 
 load_existing_config 2>/dev/null || true
 
@@ -536,6 +622,117 @@ if [ "$CFG_SHARE_ENABLED" = true ]; then
     fi
 fi
 
+header "Site Enrichment (network catalog)"
+
+info "Adds site name, type, city and region to report rows, looked up by the"
+info "private IP in the customer network catalog (CSV fetched daily via SFTP)."
+prompt_yesno CFG_SITES_ENABLED "Enable site enrichment? (yes/no)" \
+    "$([ "$EXISTING_SITES_ENABLED" = "true" ] && echo "yes" || echo "no")"
+
+# Every [sites] key starts from the current value so a re-run keeps it.
+for key in SFTP_HOST SFTP_PORT SFTP_USERNAME SFTP_REMOTE_PATH SFTP_REMOTE_PATTERN \
+           SFTP_AUTH SFTP_KEY_FILE SFTP_PASSWORD SFTP_HOST_KEY_MODE SFTP_HOST_KEY_FINGERPRINT \
+           SFTP_TIMEOUT FETCH_SCHEDULE MAX_FILE_MB FETCH_RETRIES FETCH_RETRY_DELAY_SECONDS \
+           ENCODING DELIMITER COL_NETWORKS COL_SITE_NAME COL_SITE_TYPE COL_STATUS COL_CITY \
+           COL_REGION COL_ADDRESS COL_GATEWAY COL_MASK USE_GATEWAY_SUBNET ACTIVE_STATUS_VALUES \
+           MIN_PREFIX_LENGTH SITE_TYPE_MAP TRUSTED_NETWORKS MIN_SITES MAX_DROP_PCT MAX_AGE_DAYS \
+           ARCHIVE_RETENTION_DAYS; do
+    existing_var="EXISTING_SITES_${key}"
+    printf -v "CFG_SITES_${key}" '%s' "${!existing_var}"
+done
+CFG_SITES_GENERATE_KEY=false
+
+if [ "$CFG_SITES_ENABLED" = true ]; then
+    while true; do
+        prompt CFG_SITES_SFTP_HOST "SFTP host (name or IP)" "$EXISTING_SITES_SFTP_HOST"
+        [ -n "$CFG_SITES_SFTP_HOST" ] && break
+        warn "The SFTP host is required."
+    done
+    while true; do
+        prompt CFG_SITES_SFTP_PORT "SFTP port" "$EXISTING_SITES_SFTP_PORT"
+        validate_port "$CFG_SITES_SFTP_PORT" && break
+        warn "Invalid port: $CFG_SITES_SFTP_PORT (must be 1-65535)"
+    done
+    prompt CFG_SITES_SFTP_USERNAME "SFTP username" "$EXISTING_SITES_SFTP_USERNAME"
+    while true; do
+        prompt CFG_SITES_SFTP_REMOTE_PATH "Remote file path (or directory, when a file name pattern is used)" "$EXISTING_SITES_SFTP_REMOTE_PATH"
+        prompt CFG_SITES_SFTP_REMOTE_PATTERN "File name pattern, newest match is used (e.g. Network*.csv; empty = exact path)" "$EXISTING_SITES_SFTP_REMOTE_PATTERN"
+        if [[ -z "$CFG_SITES_SFTP_REMOTE_PATH" || "$CFG_SITES_SFTP_REMOTE_PATH$CFG_SITES_SFTP_REMOTE_PATTERN" == *'"'* || "$CFG_SITES_SFTP_REMOTE_PATTERN" == */* ]]; then
+            warn "A remote path is required; no double quotes; the pattern is a file name without '/'."
+            continue
+        fi
+        break
+    done
+    while true; do
+        prompt CFG_SITES_SFTP_AUTH "Authentication (key/password)" "$EXISTING_SITES_SFTP_AUTH"
+        [[ "$CFG_SITES_SFTP_AUTH" == "key" || "$CFG_SITES_SFTP_AUTH" == "password" ]] && break
+        warn "Answer key or password."
+    done
+    if [ "$CFG_SITES_SFTP_AUTH" = "key" ]; then
+        prompt CFG_SITES_SFTP_KEY_FILE "Private key file" "$EXISTING_SITES_SFTP_KEY_FILE"
+        if [ ! -f "$CFG_SITES_SFTP_KEY_FILE" ]; then
+            prompt_yesno CFG_SITES_GENERATE_KEY "Key not found. Generate a new ed25519 key pair there? (yes/no)" "yes"
+            [ "$CFG_SITES_GENERATE_KEY" = true ] || warn "Copy the private key to $CFG_SITES_SFTP_KEY_FILE (mode 0600) before the first fetch."
+        fi
+        CFG_SITES_SFTP_PASSWORD=""
+    else
+        sites_pass_hint=""
+        [ -n "$EXISTING_SITES_SFTP_PASSWORD" ] && sites_pass_hint=" (Enter to keep current)"
+        read -rsp "  SFTP password${sites_pass_hint}: " CFG_SITES_SFTP_PASSWORD
+        echo
+        if [ -z "$CFG_SITES_SFTP_PASSWORD" ] && [ -n "$EXISTING_SITES_SFTP_PASSWORD" ]; then
+            CFG_SITES_SFTP_PASSWORD="$EXISTING_SITES_SFTP_PASSWORD"
+        fi
+    fi
+    while true; do
+        prompt CFG_SITES_SFTP_HOST_KEY_MODE "Host key check: pinned (fingerprint from the customer) or tofu (trust on first use)" "$EXISTING_SITES_SFTP_HOST_KEY_MODE"
+        [[ "$CFG_SITES_SFTP_HOST_KEY_MODE" == "pinned" || "$CFG_SITES_SFTP_HOST_KEY_MODE" == "tofu" ]] && break
+        warn "Answer pinned or tofu."
+    done
+    if [ "$CFG_SITES_SFTP_HOST_KEY_MODE" = "pinned" ]; then
+        while true; do
+            prompt CFG_SITES_SFTP_HOST_KEY_FINGERPRINT "Host key fingerprint SHA256:... (Enter on empty to scan the server)" "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT"
+            if [ -n "$CFG_SITES_SFTP_HOST_KEY_FINGERPRINT" ]; then
+                break
+            fi
+            info "Keys offered by ${CFG_SITES_SFTP_HOST}:${CFG_SITES_SFTP_PORT}:"
+            if ! scan_host_fingerprints "$CFG_SITES_SFTP_HOST" "$CFG_SITES_SFTP_PORT" | sed 's/^/      /'; then
+                warn "Could not scan the server."
+            fi
+            warn "Paste the fingerprint ONLY if it matches the one given by the server owner."
+        done
+    else
+        CFG_SITES_SFTP_HOST_KEY_FINGERPRINT=""
+    fi
+    while true; do
+        prompt CFG_SITES_FETCH_SCHEDULE "Daily fetch time (HH:MM, before the 00:05 report)" "$EXISTING_SITES_FETCH_SCHEDULE"
+        validate_schedule "$CFG_SITES_FETCH_SCHEDULE" && break
+        warn "Invalid time: $CFG_SITES_FETCH_SCHEDULE (HH:MM)"
+    done
+    prompt CFG_SITES_TRUSTED_NETWORKS "Trusted Network names that enable the lookup (comma separated, empty = any)" "$EXISTING_SITES_TRUSTED_NETWORKS"
+
+    prompt_yesno SITES_ADVANCED "Review catalog columns and thresholds? (yes/no)" "no"
+    if [ "$SITES_ADVANCED" = true ]; then
+        prompt CFG_SITES_ENCODING "File encoding" "$CFG_SITES_ENCODING"
+        prompt CFG_SITES_DELIMITER "Field delimiter (, ; or tab)" "$CFG_SITES_DELIMITER"
+        prompt CFG_SITES_COL_NETWORKS "Network columns (comma separated)" "$CFG_SITES_COL_NETWORKS"
+        prompt CFG_SITES_COL_SITE_NAME "Site name column" "$CFG_SITES_COL_SITE_NAME"
+        prompt CFG_SITES_COL_SITE_TYPE "Site type columns (first non-empty wins)" "$CFG_SITES_COL_SITE_TYPE"
+        prompt CFG_SITES_COL_STATUS "Status column" "$CFG_SITES_COL_STATUS"
+        prompt CFG_SITES_ACTIVE_STATUS_VALUES "Status values of active sites (comma separated)" "$CFG_SITES_ACTIVE_STATUS_VALUES"
+        prompt CFG_SITES_COL_CITY "City column" "$CFG_SITES_COL_CITY"
+        prompt CFG_SITES_COL_REGION "Region column" "$CFG_SITES_COL_REGION"
+        prompt CFG_SITES_COL_GATEWAY "Default gateway column" "$CFG_SITES_COL_GATEWAY"
+        prompt CFG_SITES_COL_MASK "Subnet mask column" "$CFG_SITES_COL_MASK"
+        prompt_yesno CFG_SITES_USE_GATEWAY_SUBNET "Also use the gateway + mask subnet? (yes/no)" \
+            "$([ "$CFG_SITES_USE_GATEWAY_SUBNET" = "true" ] && echo "yes" || echo "no")"
+        prompt CFG_SITES_MIN_PREFIX_LENGTH "Shortest accepted prefix (e.g. 16 = /16)" "$CFG_SITES_MIN_PREFIX_LENGTH"
+        prompt CFG_SITES_MIN_SITES "Reject a catalog with fewer sites than" "$CFG_SITES_MIN_SITES"
+        prompt CFG_SITES_MAX_DROP_PCT "Reject a catalog losing more than this % of sites" "$CFG_SITES_MAX_DROP_PCT"
+        prompt CFG_SITES_MAX_AGE_DAYS "Warn when the catalog is older than (days)" "$CFG_SITES_MAX_AGE_DAYS"
+    fi
+fi
+
 # ---------- confirm ----------
 
 header "Configuration Summary"
@@ -564,6 +761,14 @@ if [ "$CFG_SHARE_ENABLED" = true ]; then
             echo -e "  SCP auth:       ${BOLD}SSH key${NC}"
         fi
     fi
+fi
+echo -e "  Site enrichment: ${BOLD}$CFG_SITES_ENABLED${NC}"
+if [ "$CFG_SITES_ENABLED" = true ]; then
+    sites_src="${CFG_SITES_SFTP_REMOTE_PATH}"
+    [ -n "$CFG_SITES_SFTP_REMOTE_PATTERN" ] && sites_src="${sites_src%/}/${CFG_SITES_SFTP_REMOTE_PATTERN} (newest)"
+    echo -e "  Catalog SFTP:   ${BOLD}${CFG_SITES_SFTP_USERNAME}@${CFG_SITES_SFTP_HOST}:${CFG_SITES_SFTP_PORT} ${sites_src}${NC}"
+    echo -e "  Catalog auth:   ${BOLD}${CFG_SITES_SFTP_AUTH}${NC}, host key ${BOLD}${CFG_SITES_SFTP_HOST_KEY_MODE}${NC}"
+    echo -e "  Catalog fetch:  ${BOLD}daily at ${CFG_SITES_FETCH_SCHEDULE}${NC}"
 fi
 echo
 
@@ -665,7 +870,7 @@ if [ "$CONFIGURE_ONLY" = false ]; then
     fi
 
     # Copy application files
-    for pyfile in report_generator.py session_parser.py config.py share_upload.py web_dashboard.py zpa_siem_ctl.py app_logger.py debug_tools.py log_trace.py; do
+    for pyfile in report_generator.py session_parser.py config.py share_upload.py web_dashboard.py zpa_siem_ctl.py app_logger.py debug_tools.py log_trace.py site_catalog.py site_enrichment.py site_fetch.py site_cli.py; do
         if [ -f "$SCRIPT_DIR/src/$pyfile" ]; then
             cp "$SCRIPT_DIR/src/$pyfile" "$INSTALL_DIR/$pyfile"
         fi
@@ -724,24 +929,27 @@ fi  # end if not configure-only
 
 # ---------- sshpass for SCP password auth ----------
 
-if [ "$CFG_SHARE_ENABLED" = true ] && [ "$CFG_SHARE_METHOD" = "scp" ] && [ -n "$CFG_SCP_PASSWORD" ]; then
-    header "SCP password authentication"
+if { [ "$CFG_SHARE_ENABLED" = true ] && [ "$CFG_SHARE_METHOD" = "scp" ] && [ -n "$CFG_SCP_PASSWORD" ]; } \
+   || { [ "$CFG_SITES_ENABLED" = true ] && [ "$CFG_SITES_SFTP_AUTH" = "password" ]; }; then
+    header "Password authentication (sshpass)"
+    ensure_sshpass
+fi
 
-    if command -v sshpass &>/dev/null; then
-        success "sshpass already installed."
-    elif command -v dnf &>/dev/null; then
-        info "Installing sshpass (required for SCP password auth)..."
-        if dnf install -y sshpass &>/dev/null; then
-            success "sshpass installed."
-        elif dnf install -y epel-release &>/dev/null && dnf install -y sshpass &>/dev/null; then
-            success "sshpass installed (via EPEL)."
-        else
-            warn "Could not install sshpass automatically."
-            warn "Install manually: dnf install epel-release && dnf install sshpass"
-            warn "Until then, SCP uploads with password auth will fail at runtime."
-        fi
-    else
-        warn "dnf not found — install sshpass manually for SCP password auth."
+# ---------- site catalog state directory and SFTP key ----------
+
+if [ "$CFG_SITES_ENABLED" = true ]; then
+    mkdir -p "$SITES_DIR"
+    chmod 750 "$SITES_DIR"
+    if [ "$CFG_SITES_GENERATE_KEY" = true ] && [ ! -f "$CFG_SITES_SFTP_KEY_FILE" ]; then
+        mkdir -p "$(dirname "$CFG_SITES_SFTP_KEY_FILE")"
+        ssh-keygen -q -t ed25519 -N "" -C "zpa-siem-sites@$(hostname -s 2>/dev/null || echo host)" \
+            -f "$CFG_SITES_SFTP_KEY_FILE"
+        chmod 600 "$CFG_SITES_SFTP_KEY_FILE"
+        success "SFTP key pair generated: $CFG_SITES_SFTP_KEY_FILE"
+        info "Send this PUBLIC key to the SFTP server owner (authorized_keys of ${CFG_SITES_SFTP_USERNAME}):"
+        echo
+        sed 's/^/    /' "${CFG_SITES_SFTP_KEY_FILE}.pub"
+        echo
     fi
 fi
 
@@ -840,6 +1048,73 @@ scp_username = $CFG_SCP_USERNAME
 # Optional password — when set, sshpass is used for password authentication.
 # Leave empty to use SSH key authentication (recommended for production).
 scp_password = $CFG_SCP_PASSWORD
+
+[sites]
+# Site enrichment: add Site, Site Type, Site City, Site Region, Site Match and
+# Other Sites to every report row, looked up by private IP in the customer
+# network catalog. Disabled = reports exactly as before. See README.
+enabled = $CFG_SITES_ENABLED
+# State directory: current.csv, status.json, archive/, known_hosts
+sites_dir = $SITES_DIR
+# --- SFTP source (fetched daily by zpa-sites-fetch.timer) ---
+sftp_host = $CFG_SITES_SFTP_HOST
+sftp_port = $CFG_SITES_SFTP_PORT
+sftp_username = $CFG_SITES_SFTP_USERNAME
+# Exact remote file, or the directory searched with sftp_remote_pattern
+sftp_remote_path = $CFG_SITES_SFTP_REMOTE_PATH
+# Optional file name pattern (e.g. Network*.csv): the newest match is used
+sftp_remote_pattern = $CFG_SITES_SFTP_REMOTE_PATTERN
+# key (recommended) or password (needs sshpass)
+sftp_auth = $CFG_SITES_SFTP_AUTH
+sftp_key_file = $CFG_SITES_SFTP_KEY_FILE
+sftp_password = $CFG_SITES_SFTP_PASSWORD
+# pinned: only the host key with this SHA256 fingerprint is trusted.
+# tofu: the first key seen is trusted, a later change fails the fetch.
+sftp_host_key_mode = $CFG_SITES_SFTP_HOST_KEY_MODE
+sftp_host_key_fingerprint = $CFG_SITES_SFTP_HOST_KEY_FINGERPRINT
+# Seconds per SFTP operation (connection + transfer timeout is twice this)
+sftp_timeout = $CFG_SITES_SFTP_TIMEOUT
+# Daily fetch time (HH:MM, local); keep it before the 00:05 report
+fetch_schedule = $CFG_SITES_FETCH_SCHEDULE
+# Transport errors are retried this many times, this many seconds apart
+fetch_retries = $CFG_SITES_FETCH_RETRIES
+fetch_retry_delay_seconds = $CFG_SITES_FETCH_RETRY_DELAY_SECONDS
+# Larger files are refused
+max_file_mb = $CFG_SITES_MAX_FILE_MB
+# --- File format and column mapping (columns are matched by header name) ---
+encoding = $CFG_SITES_ENCODING
+# , ; or tab
+delimiter = $CFG_SITES_DELIMITER
+# Every IPv4 network found in these columns belongs to the site
+col_networks = $CFG_SITES_COL_NETWORKS
+col_site_name = $CFG_SITES_COL_SITE_NAME
+# First non-empty column wins
+col_site_type = $CFG_SITES_COL_SITE_TYPE
+col_status = $CFG_SITES_COL_STATUS
+col_city = $CFG_SITES_COL_CITY
+col_region = $CFG_SITES_COL_REGION
+col_address = $CFG_SITES_COL_ADDRESS
+col_gateway = $CFG_SITES_COL_GATEWAY
+col_mask = $CFG_SITES_COL_MASK
+# Also use the subnet of default gateway + mask (true/false)
+use_gateway_subnet = $CFG_SITES_USE_GATEWAY_SUBNET
+# Rows whose status is one of these (case-insensitive) are loaded
+active_status_values = $CFG_SITES_ACTIVE_STATUS_VALUES
+# Networks wider than this prefix are discarded (catches truncated values)
+min_prefix_length = $CFG_SITES_MIN_PREFIX_LENGTH
+# Display names for site types: source:Display, ...
+site_type_map = $CFG_SITES_SITE_TYPE_MAP
+# Lookup only for rows whose Trusted Network is one of these (empty = any non-empty)
+trusted_networks = $CFG_SITES_TRUSTED_NETWORKS
+# --- Acceptance and history ---
+# A new file is rejected with fewer sites than min_sites, or when it loses
+# more than max_drop_pct % of the current sites (the current one stays)
+min_sites = $CFG_SITES_MIN_SITES
+max_drop_pct = $CFG_SITES_MAX_DROP_PCT
+# health/selftest/dashboard warn when the last good fetch is older than this
+max_age_days = $CFG_SITES_MAX_AGE_DAYS
+# Archived catalog versions kept (days)
+archive_retention_days = $CFG_SITES_ARCHIVE_RETENTION_DAYS
 CFGEOF
 
 chmod 600 "$CONFIG_FILE"
@@ -909,6 +1184,36 @@ else
     info "Dashboard disabled."
 fi
 
+# Site catalog fetch timer (only when site enrichment is enabled)
+if [ "$CFG_SITES_ENABLED" = true ]; then
+    cp "$SCRIPT_DIR/config/zpa-sites-fetch.service" /etc/systemd/system/zpa-sites-fetch.service
+    sed "s/__FETCH_SCHEDULE__/${CFG_SITES_FETCH_SCHEDULE}/" "$SCRIPT_DIR/config/zpa-sites-fetch.timer" \
+        > /etc/systemd/system/zpa-sites-fetch.timer
+    chmod 644 /etc/systemd/system/zpa-sites-fetch.service /etc/systemd/system/zpa-sites-fetch.timer
+    systemctl daemon-reload
+    systemctl enable --quiet zpa-sites-fetch.timer
+    systemctl restart zpa-sites-fetch.timer
+    success "Site catalog fetch timer set to daily at $CFG_SITES_FETCH_SCHEDULE."
+    if [ -f "$SITES_DIR/current.csv" ] && [ -x /usr/local/bin/zpa-siem-ctl ]; then
+        if /usr/local/bin/zpa-siem-ctl sites validate "$SITES_DIR/current.csv" >/dev/null 2>&1; then
+            success "Current site catalog still valid with these settings."
+        else
+            warn "The current site catalog does NOT pass with these settings:"
+            warn "  zpa-siem-ctl sites validate $SITES_DIR/current.csv"
+        fi
+    else
+        info "No catalog yet. First load: zpa-siem-ctl sites test-connection && zpa-siem-ctl sites fetch"
+    fi
+else
+    if [ -f /etc/systemd/system/zpa-sites-fetch.timer ]; then
+        systemctl stop zpa-sites-fetch.timer 2>/dev/null || true
+        systemctl disable zpa-sites-fetch.timer 2>/dev/null || true
+        rm -f /etc/systemd/system/zpa-sites-fetch.service /etc/systemd/system/zpa-sites-fetch.timer
+        systemctl daemon-reload
+        info "Site enrichment disabled: fetch timer removed (catalog kept in $SITES_DIR)."
+    fi
+fi
+
 # ---------- done ----------
 
 header "Installation Complete"
@@ -923,6 +1228,9 @@ if [ "$CFG_DASHBOARD_ENABLED" = true ]; then
 fi
 if [ "$CFG_SHARE_ENABLED" = true ]; then
     echo -e "  ${GREEN}Share:${NC}     $CFG_SHARE_METHOD upload enabled ($CFG_SHARE_FORMAT format)"
+fi
+if [ "$CFG_SITES_ENABLED" = true ]; then
+    echo -e "  ${GREEN}Sites:${NC}     catalog fetched daily at $CFG_SITES_FETCH_SCHEDULE → $SITES_DIR (zpa-siem-ctl sites status)"
 fi
 echo -e "  ${GREEN}Config:${NC}    $CONFIG_FILE"
 echo

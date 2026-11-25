@@ -595,6 +595,21 @@ def _match(catalog: SiteCatalog, ip_int: int) -> List[int]:
     return []
 
 
+def matching_networks(catalog: SiteCatalog, ip_str: str) -> "List[Tuple[Site, SiteNetwork]]":
+    """(site, network) pairs of the winning (most specific) prefix, for display."""
+    addr = _parse_v4(ip_str or "")
+    if addr is None:
+        return []
+    ip_int = int(addr)
+    for plen in catalog.prefix_lengths:
+        mask = (0xFFFFFFFF << (32 - plen)) & 0xFFFFFFFF if plen else 0
+        if catalog.index[plen].get(ip_int & mask):
+            return [(site, n) for site in catalog.sites for n in site.networks
+                    if n.network.prefixlen == plen
+                    and int(n.network.network_address) == ip_int & mask]
+    return []
+
+
 def resolve_ip(catalog: SiteCatalog, ip_str: str) -> LookupResult:
     """Longest-prefix lookup of one IP, without the trusted-network gate."""
     addr = _parse_v4(ip_str or "")

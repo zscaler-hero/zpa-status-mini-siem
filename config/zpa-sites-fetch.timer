@@ -1,0 +1,11 @@
+[Unit]
+Description=Fetch the ZPA site catalog daily
+
+[Timer]
+# __FETCH_SCHEDULE__ is replaced by install.sh with [sites] fetch_schedule.
+# Keep it before the 00:05 report run so the report uses the fresh catalog.
+OnCalendar=*-*-* __FETCH_SCHEDULE__:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

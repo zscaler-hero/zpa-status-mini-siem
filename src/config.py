@@ -332,7 +332,8 @@ class Config:
 
     @property
     def sites_sftp_password(self) -> str:
-        return self._get("sites", "sftp_password")
+        # Raw: a password may contain "%", which interpolation would reject.
+        return self._parser.get("sites", "sftp_password", raw=True)
 
     @property
     def sites_host_key_mode(self) -> str:

@@ -6,6 +6,7 @@ Commands:
     regen         Regenerate the report for a specific date (no auto-upload)
     test-share    Upload a file to the configured share to validate connectivity
     selftest      End-to-end production smoke test (no side effects)
+    sites         Network catalog for site enrichment (see site_cli.py)
 
 Debug / forensics (read-only on the raw logs, see debug_tools.py):
     rawlog        Raw ZPA records of a user or SessionID in a time window
@@ -26,6 +27,10 @@ Usage:
     zpa-siem-ctl stats --date YYYY-MM-DD [--top N]
     zpa-siem-ctl ingest [--max-age MIN] [--sample SEC]
     zpa-siem-ctl logfiles [--warn-days N]
+    zpa-siem-ctl sites fetch [--dry-run] [--no-retry] [--wait SECONDS]
+    zpa-siem-ctl sites import FILE | validate FILE [--json] | status [--json]
+    zpa-siem-ctl sites lookup IP [--trusted NAME] | quality [--category C] [--json]
+    zpa-siem-ctl sites history | rollback VERSION | test-connection
 """
 
 import argparse
@@ -40,6 +45,8 @@ from datetime import datetime, timedelta
 
 from config import Config
 from app_logger import setup_logging, get_logger
+from report_generator import build_summary
+from site_enrichment import site_names_of_json_row
 
 log = get_logger(__name__)
 
@@ -87,6 +94,18 @@ def cmd_health(args, config: Config) -> int:
     output_dir = args.output_dir or config.output_dir
     days = args.days
 
+    sites_ok = True
+    if config.sites_enabled:
+        import site_cli
+        sites_ok, lines = site_cli.health_lines(config)
+        for line in lines:
+            print(line)
+        print()
+    rc = _health_reports(log_dir, output_dir, days)
+    return rc if rc else (0 if sites_ok else 1)
+
+
+def _health_reports(log_dir: str, output_dir: str, days) -> int:
     log_dates = find_log_dates(log_dir)
     reports = find_reports(output_dir)
 
@@ -347,24 +366,20 @@ def cmd_reindex(args, config: Config) -> int:
             with open(os.path.join(output_dir, fname), encoding="utf-8") as f:
                 data = json.load(f)
             sessions = data.get("sessions", [])
-            usernames = sorted({
-                s.get("username", "") for s in sessions if s.get("username")
-            })
+            site_names = None
+            if sessions and "site_match" in sessions[0]:
+                site_names = [n for s in sessions for n in site_names_of_json_row(s)]
             base = fname[:-len(".json")]
-            summary = {
-                "date": d,
-                "session_count": len(sessions),
-                "has_csv": os.path.exists(os.path.join(output_dir, base + ".csv")),
-                "has_xlsx": os.path.exists(os.path.join(output_dir, base + ".xlsx")),
-                "usernames": usernames,
-                "generated_at": data.get(
-                    "generated_at",
-                    datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-                ),
-            }
+            summary = build_summary(
+                d, len(sessions),
+                os.path.exists(os.path.join(output_dir, base + ".csv")),
+                os.path.exists(os.path.join(output_dir, base + ".xlsx")),
+                (s.get("username", "") for s in sessions), site_names,
+                data.get("generated_at", datetime.now().strftime("%Y-%m-%dT%H:%M:%S")),
+            )
             with open(sidecar_path, "w", encoding="utf-8") as f:
                 json.dump(summary, f, ensure_ascii=False)
-            print(f"  {d}: wrote {sidecar_name} ({len(usernames)} usernames)")
+            print(f"  {d}: wrote {sidecar_name} ({len(summary['usernames'])} usernames)")
             done += 1
         except (json.JSONDecodeError, OSError) as exc:
             print(f"  {d}: ERROR — {exc}", file=sys.stderr)
@@ -383,7 +398,9 @@ def cmd_selftest(args, config: Config) -> int:
       3. Syslog source directory readable + at least one zpa.log* present
       4. Dry-run report generation on yesterday (or --date): parse + build sessions
          without writing any output file or attempting an upload
-      5. Share connectivity (if enabled): upload a tiny marker file and remove it
+      5. Site enrichment (if enabled): config, current catalog age, SFTP
+         connection (skippable with --skip-sites); the catalog is not changed
+      6. Share connectivity (if enabled): upload a tiny marker file and remove it
          from the remote share (best-effort cleanup)
 
     Exit code 0 = all checks passed. Non-zero = at least one check failed.
@@ -475,7 +492,37 @@ def cmd_selftest(args, config: Config) -> int:
         step(f"dry-run report for {target_date}", ok,
              f"exit={result.returncode}")
 
-    # 5. Share upload + remote cleanup
+    # 5. Site enrichment (never changes the current catalog)
+    print("\nSite enrichment:")
+    if not config.sites_enabled:
+        print("  [SKIP] site enrichment disabled in config")
+    else:
+        import site_catalog
+        import site_fetch
+        try:
+            site_fetch._check_config(config)
+            step("sites.config", True, f"{config.sites_sftp_auth} auth, host key "
+                                       f"{config.sites_host_key_mode}")
+        except site_fetch.FetchError as exc:
+            step("sites.config", False, exc.detail)
+        catalog, err = site_catalog.load_current(config)
+        stale = site_fetch.staleness(config)
+        if catalog is None:
+            step("sites.catalog", False, f"current catalog unavailable ({err})")
+        else:
+            step("sites.catalog", stale["state"] == "ok",
+                 f"{catalog.counts['sites']} sites, age {stale['age_days']:.1f} d "
+                 f"(max {config.sites_max_age_days})")
+        if args.skip_sites:
+            print("  [SKIP] --skip-sites flag set")
+        else:
+            try:
+                info = site_fetch.check_connection(config)
+                step("sites.connection", True, f"{info['remote']} ({info['size']} bytes)")
+            except site_fetch.FetchError as exc:
+                step("sites.connection", False, f"{exc.reason}: {exc.detail}")
+
+    # 6. Share upload + remote cleanup
     print("\nShare upload:")
     if not config.share_enabled:
         print("  [SKIP] share upload disabled in config")
@@ -565,6 +612,8 @@ def main():
                             help="Date to dry-run (default: yesterday)")
     selftest_p.add_argument("--skip-share", action="store_true",
                             help="Skip the share connectivity check even if enabled")
+    selftest_p.add_argument("--skip-sites", action="store_true",
+                            help="Skip the network catalog SFTP connection check")
 
     # rawlog
     rawlog_p = sub.add_parser(
@@ -618,6 +667,10 @@ def main():
     logfiles_p.add_argument("--warn-days", type=int, default=5,
                             help="Warn when a file is deleted within N days (default 5)")
 
+    # sites (network catalog for site enrichment)
+    import site_cli
+    site_cli.add_parser(sub)
+
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
@@ -636,6 +689,8 @@ def main():
         return cmd_reindex(args, config)
     elif args.command == "selftest":
         return cmd_selftest(args, config)
+    elif args.command == "sites":
+        return site_cli.run(args, config)
 
     # Debug commands live in their own module to keep this file focused.
     import debug_tools

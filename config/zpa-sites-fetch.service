@@ -1,0 +1,12 @@
+[Unit]
+Description=ZPA Status Mini-SIEM - network catalog fetch (site enrichment)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Waits up to 5 minutes for a manual import/rollback holding the catalog lock.
+# Transport errors are retried (fetch_retries x fetch_retry_delay_seconds):
+# the timeout below covers the worst case.
+ExecStart=/usr/local/bin/zpa-siem-ctl sites fetch --wait 300
+TimeoutStartSec=30min
