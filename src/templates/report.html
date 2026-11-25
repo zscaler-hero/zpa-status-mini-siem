@@ -34,6 +34,11 @@
                 <th>Platform</th>
                 <th>Version</th>
                 <th>Trusted Net</th>
+                {% if has_sites %}<th title="Site of the main private IP (network catalog, longest prefix)">Site</th>
+                <th>Site Type</th>
+                <th>Site City</th>
+                <th title="matched, ambiguous, no_match, no_private_ip, not_trusted, catalog_unavailable">Site Match</th>
+                <th title="Sites of the other private IPs of a merged row">Other Sites</th>{% endif %}
                 <th>Bytes Rx</th>
                 <th>Bytes Tx</th>
                 {% if trace_enabled %}<th class="th-trace" data-nosort title="Raw ZPA records behind this row">Logs</th>{% endif %}
@@ -59,6 +64,11 @@
                 <td>{{ s.platform }}</td>
                 <td>{{ s.client_version }}</td>
                 <td>{{ s.trusted_network }}</td>
+                {% if has_sites %}<td>{{ s.site or "" }}</td>
+                <td>{{ s.site_type or "" }}</td>
+                <td>{{ s.site_city or "" }}</td>
+                <td>{% if s.site_match %}<span class="tag-site tag-site-{{ s.site_match }}">{{ s.site_match|replace("_", " ") }}</span>{% endif %}</td>
+                <td>{{ (s.other_sites or [])|join(", ") }}</td>{% endif %}
                 <td>{{ s.bytes_rx }}</td>
                 <td>{{ s.bytes_tx }}</td>
                 {% if trace_enabled %}<td><button type="button" class="btn btn-sm trace-btn" data-trace-user="{{ s.username }}" data-trace-date="{{ date }}" data-trace-sids="{{ (s.session_ids or [])|join(',') }}" title="Show the raw records behind this row">Trace</button></td>{% endif %}

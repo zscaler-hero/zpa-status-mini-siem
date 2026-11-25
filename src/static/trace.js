@@ -368,7 +368,11 @@
     var d = state.data, box = $('trace-tracks'); clear(box);
     $('trace-tracks-title').textContent = d.raw_available === false ? 'Report rows (raw logs no longer available)' : 'Tracks: rebuilt now vs report on disk';
     var table = h('table', 'tr-table tr-tracks-table');
-    var thead = h('thead', null, h('tr', null, ['#', 'Vs report', 'Start', 'End', 'Duration', 'Activity', 'Public IP', 'Private IP', 'City', 'Device', 'Trusted net', 'Bytes Rx / Tx', 'Sessions'].map(function (c) { return h('th', null, c); })));
+    var hasSite = d.tracks.some(function (t) { return t.site_match; });
+    var heads = ['#', 'Vs report', 'Start', 'End', 'Duration', 'Activity', 'Public IP', 'Private IP', 'City', 'Device', 'Trusted net'];
+    if (hasSite) heads.push('Site');
+    heads.push('Bytes Rx / Tx', 'Sessions');
+    var thead = h('thead', null, h('tr', null, heads.map(function (c) { return h('th', null, c); })));
     table.appendChild(thead);
     var tbody = h('tbody');
 
@@ -387,6 +391,7 @@
         h('td', null, t.city),
         h('td', null, t.device),
         h('td', null, t.trusted_network || h('span', 'tr-muted', 'none')),
+        hasSite ? h('td', 'tr-wrap', t.site || h('span', 'tr-muted', (t.site_match || '').replace(/_/g, ' '))) : null,
         h('td', null, mono(num(t.bytes_rx) + ' / ' + num(t.bytes_tx))),
         h('td', 'tr-wrap', t.session_ids.map(function (sid) { return btn('tr-sid ' + trackClass(t.index), shortSid(sid), 'filter-sid', { sid: sid }); }))
       ]);
@@ -397,7 +402,7 @@
         var db = h('tbody');
         diffs.forEach(function (x) { db.appendChild(h('tr', null, [h('td', null, x.label), h('td', 'tr-diff-old', x.report), h('td', 'tr-diff-new', x.rebuilt)])); });
         dt.appendChild(db);
-        var cell = h('td', 'tr-diff-cell', dt, { colspan: '13' });
+        var cell = h('td', 'tr-diff-cell', dt, { colspan: String(heads.length) });
         tbody.appendChild(h('tr', 'tr-diff-row', cell));
       }
     });

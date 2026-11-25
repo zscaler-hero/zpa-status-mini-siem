@@ -447,10 +447,12 @@ def report(date):
         for f in os.listdir(reports_dir)
     )
 
+    sessions = data.get("sessions", [])
     return render_template(
         "report.html",
         date=date,
-        sessions=data.get("sessions", []),
+        sessions=sessions,
+        has_sites=any("site_match" in s for s in sessions),
         timezone=data.get("timezone", ""),
         generated_at=data.get("generated_at", ""),
         has_csv=has_csv,

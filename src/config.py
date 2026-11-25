@@ -55,7 +55,55 @@ DEFAULTS = {
         "scp_username": "",
         "scp_password": "",
     },
+    "sites": {
+        "enabled": "false",
+        "sites_dir": "/opt/zpa-siem/sites",
+        "sftp_host": "",
+        "sftp_port": "22",
+        "sftp_username": "",
+        "sftp_remote_path": "",
+        "sftp_remote_pattern": "",
+        "max_file_mb": "20",
+        "fetch_retries": "3",
+        "fetch_retry_delay_seconds": "300",
+        "sftp_auth": "key",
+        "sftp_key_file": "/opt/zpa-siem/sites/id_sites",
+        "sftp_password": "",
+        "sftp_host_key_mode": "pinned",
+        "sftp_host_key_fingerprint": "",
+        "sftp_timeout": "60",
+        "fetch_schedule": "23:30",
+        "encoding": "cp1252",
+        "delimiter": ",",
+        "col_networks": "u_classe_indirizzamento_filiale, u_classe_filiale",
+        "col_site_name": "u_denominazione",
+        "col_site_type": "u_sede_filiale_recapito, u_tipologia_filiale",
+        "col_status": "u_status",
+        "col_city": "u_comune",
+        "col_region": "u_regione_geografica",
+        "col_address": "u_indirizzo",
+        "col_gateway": "u_default_gateway",
+        "col_mask": "u_subnet_mask",
+        "use_gateway_subnet": "true",
+        "active_status_values": "Attiva",
+        "min_prefix_length": "16",
+        "site_type_map": (
+            "filiale:Filiale, filiali:Filiale, sede:Sede, "
+            "sede direzionale:Sede Direzionale, recapito:Recapito, "
+            "atm remoto:ATM, atm:ATM, polo affari:Polo Affari"
+        ),
+        "trusted_networks": "",
+        "min_sites": "50",
+        "max_drop_pct": "30",
+        "max_age_days": "7",
+        "archive_retention_days": "30",
+    },
 }
+
+
+def _split_list(value: str) -> list:
+    """Comma-separated setting -> list of stripped, non-empty items."""
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 class Config:
@@ -228,3 +276,168 @@ class Config:
     @property
     def scp_password(self) -> str:
         return self._get("share", "scp_password")
+
+    # --- sites (site enrichment from the network catalog) ---
+    def _sites(self, key: str) -> str:
+        return self._get("sites", key).strip()
+
+    @property
+    def sites_enabled(self) -> bool:
+        return self._getbool("sites", "enabled")
+
+    @property
+    def sites_dir(self) -> str:
+        return self._sites("sites_dir")
+
+    @property
+    def sites_sftp_host(self) -> str:
+        return self._sites("sftp_host")
+
+    @property
+    def sites_sftp_port(self) -> int:
+        return self._getint("sites", "sftp_port")
+
+    @property
+    def sites_sftp_username(self) -> str:
+        return self._sites("sftp_username")
+
+    @property
+    def sites_sftp_remote_path(self) -> str:
+        """Exact remote file, or the directory searched with sftp_remote_pattern."""
+        return self._sites("sftp_remote_path")
+
+    @property
+    def sites_sftp_remote_pattern(self) -> str:
+        return self._sites("sftp_remote_pattern")
+
+    @property
+    def sites_max_file_bytes(self) -> int:
+        return self._getint("sites", "max_file_mb") * 1024 * 1024
+
+    @property
+    def sites_fetch_retries(self) -> int:
+        return max(0, self._getint("sites", "fetch_retries"))
+
+    @property
+    def sites_fetch_retry_delay(self) -> int:
+        return max(0, self._getint("sites", "fetch_retry_delay_seconds"))
+
+    @property
+    def sites_sftp_auth(self) -> str:
+        return self._sites("sftp_auth").lower()
+
+    @property
+    def sites_sftp_key_file(self) -> str:
+        return self._sites("sftp_key_file")
+
+    @property
+    def sites_sftp_password(self) -> str:
+        return self._get("sites", "sftp_password")
+
+    @property
+    def sites_host_key_mode(self) -> str:
+        return self._sites("sftp_host_key_mode").lower()
+
+    @property
+    def sites_host_key_fingerprint(self) -> str:
+        return self._sites("sftp_host_key_fingerprint")
+
+    @property
+    def sites_sftp_timeout(self) -> int:
+        return self._getint("sites", "sftp_timeout")
+
+    @property
+    def sites_fetch_schedule(self) -> str:
+        return self._sites("fetch_schedule")
+
+    @property
+    def sites_encoding(self) -> str:
+        return self._sites("encoding") or "cp1252"
+
+    @property
+    def sites_delimiter(self) -> str:
+        # Not stripped: a tab delimiter must survive. Empty means comma.
+        value = self._get("sites", "delimiter")
+        if value.lower() in ("tab", "\\t"):
+            return "\t"
+        return value.strip() or ","
+
+    @property
+    def sites_col_networks(self) -> list:
+        return _split_list(self._get("sites", "col_networks"))
+
+    @property
+    def sites_col_site_name(self) -> str:
+        return self._sites("col_site_name")
+
+    @property
+    def sites_col_site_type(self) -> list:
+        return _split_list(self._get("sites", "col_site_type"))
+
+    @property
+    def sites_col_status(self) -> str:
+        return self._sites("col_status")
+
+    @property
+    def sites_col_city(self) -> str:
+        return self._sites("col_city")
+
+    @property
+    def sites_col_region(self) -> str:
+        return self._sites("col_region")
+
+    @property
+    def sites_col_address(self) -> str:
+        return self._sites("col_address")
+
+    @property
+    def sites_col_gateway(self) -> str:
+        return self._sites("col_gateway")
+
+    @property
+    def sites_col_mask(self) -> str:
+        return self._sites("col_mask")
+
+    @property
+    def sites_use_gateway_subnet(self) -> bool:
+        return self._getbool("sites", "use_gateway_subnet")
+
+    @property
+    def sites_active_status_values(self) -> list:
+        return _split_list(self._get("sites", "active_status_values"))
+
+    @property
+    def sites_min_prefix_length(self) -> int:
+        return self._getint("sites", "min_prefix_length")
+
+    @property
+    def sites_type_map(self) -> list:
+        """Ordered (source_casefold, display) pairs from `site_type_map`."""
+        pairs = []
+        for item in _split_list(self._get("sites", "site_type_map")):
+            if ":" not in item:
+                continue
+            src, display = item.split(":", 1)
+            if src.strip() and display.strip():
+                pairs.append((" ".join(src.split()).casefold(), display.strip()))
+        return pairs
+
+    @property
+    def sites_trusted_networks(self) -> list:
+        return _split_list(self._get("sites", "trusted_networks"))
+
+    @property
+    def sites_min_sites(self) -> int:
+        return self._getint("sites", "min_sites")
+
+    @property
+    def sites_max_drop_pct(self) -> int:
+        return self._getint("sites", "max_drop_pct")
+
+    @property
+    def sites_max_age_days(self) -> int:
+        return self._getint("sites", "max_age_days")
+
+    @property
+    def sites_archive_retention_days(self) -> int:
+        return self._getint("sites", "archive_retention_days")

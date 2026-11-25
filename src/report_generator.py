@@ -29,6 +29,8 @@ from session_parser import (
     REPORT_COLUMNS, build_sessions, day_window_utc, iter_log_records, parse_timestamp,
 )
 from config import Config
+from site_catalog import load_current as load_current_catalog
+from site_enrichment import enrich_sessions, report_columns
 from app_logger import setup_logging, get_logger
 
 log = get_logger(__name__)
@@ -37,7 +39,7 @@ log = get_logger(__name__)
 # --- Excel generation ---
 
 
-def generate_excel(sessions: list, output_path: str) -> None:
+def generate_excel(sessions: list, output_path: str, columns: list = None) -> None:
     """Generate the Excel report from consolidated sessions.
 
     Uses openpyxl's write-only mode: rows are streamed straight to the XLSX
@@ -45,7 +47,10 @@ def generate_excel(sessions: list, output_path: str) -> None:
     accumulated during the single append pass (replacing the legacy second
     iter_rows traversal). Output is functionally identical to the legacy
     generator: same headers, same styles, same freeze_panes and auto_filter.
+    `columns` defaults to REPORT_COLUMNS (site columns are appended when the
+    site enrichment is enabled).
     """
+    columns = columns or REPORT_COLUMNS
     wb = Workbook(write_only=True)
     ws = wb.create_sheet(title="ZPA Sessions")
 
@@ -63,13 +68,13 @@ def generate_excel(sessions: list, output_path: str) -> None:
     # across all data rows — cheaper than constructing one per cell).
     data_alignments = [
         Alignment(horizontal="center" if col_name != "Username" else "left")
-        for col_name in REPORT_COLUMNS
+        for col_name in columns
     ]
 
-    max_widths = [len(c) for c in REPORT_COLUMNS]
+    max_widths = [len(c) for c in columns]
 
     header_cells = []
-    for col_name in REPORT_COLUMNS:
+    for col_name in columns:
         c = WriteOnlyCell(ws, value=col_name)
         c.font = header_font
         c.fill = header_fill
@@ -82,7 +87,7 @@ def generate_excel(sessions: list, output_path: str) -> None:
     for session in sessions:
         is_active = session["Session End"] == "In corso"
         row_cells = []
-        for i, col_name in enumerate(REPORT_COLUMNS):
+        for i, col_name in enumerate(columns):
             value = session[col_name]
             c = WriteOnlyCell(ws, value=value)
             c.border = thin_border
@@ -101,7 +106,7 @@ def generate_excel(sessions: list, output_path: str) -> None:
         ws.column_dimensions[get_column_letter(i)].width = min(w + 3, 40)
 
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:{get_column_letter(len(REPORT_COLUMNS))}{row_count + 1}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{row_count + 1}"
 
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     wb.save(output_path)
@@ -110,12 +115,12 @@ def generate_excel(sessions: list, output_path: str) -> None:
 # --- JSON generation ---
 
 
-def generate_csv(sessions: list[dict], output_path: str) -> None:
+def generate_csv(sessions: list, output_path: str, columns: list = None) -> None:
     """Generate a semicolon-delimited CSV report from consolidated sessions."""
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(
-            f, fieldnames=REPORT_COLUMNS, delimiter=";", extrasaction="ignore"
+            f, fieldnames=columns or REPORT_COLUMNS, delimiter=";", extrasaction="ignore"
         )
         writer.writeheader()
         writer.writerows(sessions)
@@ -153,6 +158,20 @@ def _session_to_json_row(s: dict) -> dict:
         "probe_public_ip": s["Probe Public IP"],
         # Present only when trim_stale_end moved Session End to Last Activity.
         **({"logged_end": s["_logged_end"]} if s.get("_logged_end") else {}),
+        # Present only when the site enrichment is enabled.
+        **(_site_json_fields(s) if "Site Match" in s else {}),
+    }
+
+
+def _site_json_fields(s: dict) -> dict:
+    return {
+        "site": s["Site"],
+        "site_type": s["Site Type"],
+        "site_city": s["Site City"],
+        "site_region": s["Site Region"],
+        "site_match": s["Site Match"],
+        "other_sites": list(s.get("_other_sites", [])),
+        "site_candidates": list(s.get("_site_candidates", [])),
     }
 
 
@@ -199,17 +218,37 @@ def generate_summary_sidecar(sessions: list, output_path: str,
     minimal: only what the dashboard actually consumes.
     """
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
-    usernames = sorted({s["Username"] for s in sessions if s.get("Username")})
-    summary = {
-        "date": report_date,
-        "session_count": len(sessions),
-        "has_csv": has_csv,
-        "has_xlsx": has_xlsx,
-        "usernames": usernames,
-        "generated_at": datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
-    }
+    site_names = None
+    if sessions and "Site Match" in sessions[0]:
+        site_names = [n for s in sessions
+                      for n in s.get("_site_candidates", []) + s.get("_other_sites", [])]
+    summary = build_summary(
+        report_date, len(sessions), has_csv, has_xlsx,
+        (s.get("Username") for s in sessions), site_names,
+        datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+    )
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False)
+
+
+def build_summary(report_date: str, session_count: int, has_csv: bool, has_xlsx: bool,
+                  usernames, site_names, generated_at: str) -> dict:
+    """Sidecar content, shared with `zpa-siem-ctl reindex`.
+
+    `site_names` is None for reports without site columns: the key is then
+    omitted, so sidecars of a disabled feature stay as before.
+    """
+    summary = {
+        "date": report_date,
+        "session_count": session_count,
+        "has_csv": has_csv,
+        "has_xlsx": has_xlsx,
+        "usernames": sorted({u for u in usernames if u}),
+        "generated_at": generated_at,
+    }
+    if site_names is not None:
+        summary["site_names"] = sorted({n for n in site_names if n}, key=str.casefold)
+    return summary
 
 
 # --- Retention cleanup ---
@@ -395,6 +434,17 @@ def main():
                               trim_stale_end=config.trim_stale_end)
     log.info("  User sessions (after filtering): %d", len(sessions))
 
+    # Site enrichment on the final rows. A missing or unreadable catalog
+    # never fails the report: rows get Site Match = catalog_unavailable.
+    columns = report_columns(REPORT_COLUMNS, config.sites_enabled)
+    if config.sites_enabled and sessions:
+        catalog, error = load_current_catalog(config)
+        if catalog is None:
+            log.error("event=sites_catalog_unavailable reason=%s", error)
+        outcome_counts = enrich_sessions(sessions, catalog, config)
+        log.info("event=sites_enrichment %s",
+                 " ".join(f"{k}={v}" for k, v in outcome_counts.items()))
+
     if not sessions:
         log.info(
             "event=report_complete date=%s sessions=0 status=empty mode=%s duration_ms=%d",
@@ -421,12 +471,12 @@ def main():
     else:
         excel_path = os.path.join(args.output_dir, f"{filename}.xlsx")
 
-    generate_excel(sessions, excel_path)
+    generate_excel(sessions, excel_path, columns)
     log.info("  Excel report: %s", excel_path)
 
     # Generate CSV report alongside Excel
     csv_path = os.path.splitext(excel_path)[0] + ".csv"
-    generate_csv(sessions, csv_path)
+    generate_csv(sessions, csv_path, columns)
     log.info("  CSV report:   %s", csv_path)
 
     # Generate JSON report alongside Excel
