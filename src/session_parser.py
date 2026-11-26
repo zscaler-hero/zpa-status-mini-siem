@@ -780,7 +780,7 @@ def _annotate_tracks(rows: list, trim_stale_end: bool = False) -> None:
         r["Sessions"] = len(ids)
         r["Attempts"] = r.get("_n_attempts", 0)
         r["End Date"] = end.strftime("%Y-%m-%d") if end is not None else ""
-        r["Last Activity"] = last.strftime("%H:%M:%S")
+        r["Last Activity"] = _format_last_activity(last, start)
         r["Parallel To"] = ""
         r["Stale Tunnel"] = ""
         r["_timeout"] = False
@@ -830,6 +830,15 @@ def _annotate_tracks(rows: list, trim_stale_end: bool = False) -> None:
             r["End Date"] = last.strftime("%Y-%m-%d")
             r["Duration"] = format_duration((last - r["_start_dt"]).total_seconds())
             r["_end_dt"] = last
+
+
+def _format_last_activity(last: datetime, start: datetime) -> str:
+    """HH:MM:SS, with the date in front when it is not the row's start day:
+    a tunnel that is only re-authenticated (no DISCONNECTED) can keep
+    receiving data into the next day."""
+    if last.date() != start.date():
+        return last.strftime("%Y-%m-%d %H:%M:%S")
+    return last.strftime("%H:%M:%S")
 
 
 def _finalize_row(row: dict) -> None:

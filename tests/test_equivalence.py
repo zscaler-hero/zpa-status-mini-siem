@@ -4,7 +4,9 @@ Golden CSV/JSON/XLSX in tests/golden/ were produced by the pre-refactor code
 on the fixture tests/fixtures/sample_small.log (~2000 zapp lines extracted
 from a real ZPA syslog file), then regenerated when the reading-aid columns
 (End Date ... Probe Public IP) were appended: the original 17 columns were
-verified identical row by row before the regeneration. Any change to the parsing/session pipeline
+verified identical row by row before the regeneration, and again when
+Last Activity got its date for times on another day (only that field
+changed). Any change to the parsing/session pipeline
 must keep these outputs identical (CSV byte-for-byte, JSON dict-equal,
 XLSX values identical).
 """

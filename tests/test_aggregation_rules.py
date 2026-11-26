@@ -186,3 +186,20 @@ def test_find_log_sources_reads_the_day_after_next(tmp_path):
     paths, _ = find_log_sources(str(tmp_path), "2026-03-10")
     names = sorted(os.path.basename(p) for p in paths)
     assert names == ["zpa.log-20260310", "zpa.log-20260311.gz", "zpa.log-20260312.gz"]
+
+
+def test_last_activity_on_another_day_carries_the_date():
+    """A tunnel ZPA only re-authenticates never sends DISCONNECTED: the row
+    stays "In corso" and its last traffic can fall on the next day."""
+    start = at(20, 0)  # 21:00 local
+    recs, rx, t = [], 24000, start
+    while t <= start + timedelta(hours=18):  # until 15:00 local the next day
+        rx += 50000
+        recs.append(rec("OPEN", "AUTHENTICATED", start, t, rx))
+        t += timedelta(seconds=240)
+    (row,), _ = build(recs)
+    assert row["Session End"] == "In corso"
+    assert row["Last Activity"] == "2026-03-11 15:00:00"
+
+    (row,), _ = build(session("SAME", at(9, 0), at(10, 0)))
+    assert row["Last Activity"] == "11:00:00"  # same day: time only

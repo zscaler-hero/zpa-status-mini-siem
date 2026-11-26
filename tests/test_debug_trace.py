@@ -272,3 +272,40 @@ def test_explain_cli_shows_merge_reasons(config, monkeypatch, capsys):
     assert "same Private IP 10.0.0.5" in out
     assert "trusted_network_changed" in out
     assert "auth probe" in out
+
+
+def test_trace_splits_a_reauthenticated_session_by_day(config, monkeypatch):
+    """ZPA re-authenticates a long tunnel inside the same SessionID: each
+    record belongs to the day of its own TimestampAuthentication, as in the
+    report, whatever the file order."""
+    d = config.log_dir
+    write_gz(os.path.join(d, "zpa.log-20261018.gz"), [
+        zline("Oct 17 09:00:00", "sidR", "AUTHENTICATED", "2026-10-17T07:00:00.000Z", rx=900),
+    ])
+    write_gz(os.path.join(d, "zpa.log-20261017.gz"), gzip.open(
+        os.path.join(d, "zpa.log-20261017.gz"), "rt").readlines() + [
+        zline("Oct 16 21:00:00", "sidR", "AUTHENTICATED", "2026-10-16T19:00:00.000Z", rx=500),
+        zline("Oct 16 23:30:00", "sidR", "AUTHENTICATED", "2026-10-16T19:00:00.000Z", rx=600),
+        zline("Oct 17 01:10:00", "sidR", "AUTHENTICATED", "2026-10-16T19:00:00.000Z", rx=700),
+    ])
+    write_gz(os.path.join(d, "zpa.log-20261016.gz"), [
+        zline("Oct 16 00:10:00", "sidY", "AUTHENTICATED", "2026-10-15T21:00:00.000Z"),
+        zline("Oct 16 00:20:00", "sidR", "AUTHENTICATED", "2026-10-15T20:00:00.000Z", rx=100),
+    ])
+    monkeypatch.setattr(log_trace, "find_log_sources", lambda d_, day: ([
+        os.path.join(d, f) for f in
+        ("zpa.log-20261018.gz", "zpa.log-20261017.gz", "zpa.log-20261016.gz")], day))
+    t = log_trace.build_trace(config, "2026-10-16", USER)
+    (track,) = [x for x in t["tracks"] if "sidR" in x["session_ids"]]
+    assert track["start"] == "21:00:00" and track["end"] == "In corso"
+    assert track["last_activity"] == "2026-10-17 01:10:00"
+    assign = [(r["time"], r["assignment"]) for r in t["records"] if r["sid"] == "sidR"]
+    assert assign == [
+        ("00:20:00", "other day: 2026-10-15 (auth 22:00:00)"),
+        ("21:00:00", f"track {track['index']}"),
+        ("23:30:00", f"track {track['index']}"),
+        ("01:10:00", f"track {track['index']}"),
+        ("09:00:00", "other day: 2026-10-17 (auth 09:00:00)"),
+    ]
+    (sess,) = [s for s in t["sessions"] if s["sid"] == "sidR"]
+    assert sess["start"] == "21:00:00" and sess["records"] == 3

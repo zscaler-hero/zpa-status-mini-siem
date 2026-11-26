@@ -242,14 +242,24 @@ def build_trace(config, report_date: str, user: str,
             rec = parse_payload(line)
             if rec is None or (rec.get("Username") or "").lower() != user_l:
                 continue
+            auth = parse_timestamp(rec.get("TimestampAuthentication", ""))
             raw.append({"rec": rec, "line": line.rstrip("\n"),
-                        "time": record_time(line, rec, tz, hint)})
+                        "time": record_time(line, rec, tz, hint), "auth": auth,
+                        "in_day": bool(auth and day_start <= auth < day_end)})
+
+    # The report keeps a record when its own TimestampAuthentication falls on
+    # the day. ZPA re-authenticates a long-lived tunnel inside the same
+    # SessionID (new TimestampAuthentication, no DISCONNECTED), so one SID
+    # can have records of several days: only the in-day ones belong here.
+    in_day = {r["rec"].get("SessionID") or "" for r in raw if r["in_day"]}
 
     # --- 2. per-SessionID view, same first-record semantics as _SessionAcc ---
     sessions: "OrderedDict[str, dict]" = OrderedDict()
     for r in raw:
         rec = r["rec"]
         sid = rec.get("SessionID") or ""
+        if sid in in_day and not r["in_day"]:
+            continue
         s = sessions.get(sid)
         if s is None:
             s = sessions[sid] = {
@@ -269,14 +279,10 @@ def build_trace(config, report_date: str, user: str,
         s["trusted"] = ", ".join(rec.get("TrustedNetworksNames") or [])
         s["hostname"] = rec.get("Hostname") or s["hostname"]
 
-    in_day = {sid for sid, s in sessions.items()
-              if s["auth"] and day_start <= s["auth"] < day_end}
-
     # --- 3. rebuild the rows exactly like report_generator ---
     decisions: List[dict] = []
     rows = build_sessions(
-        (dict(r["rec"], _t=r["time"]) for r in raw
-         if (r["rec"].get("SessionID") or "") in in_day),
+        (dict(r["rec"], _t=r["time"]) for r in raw if r["in_day"]),
         tz, max_client_version=max_ver, decisions=decisions,
         trim_stale_end=config.trim_stale_end,
     )
@@ -352,6 +358,13 @@ def build_trace(config, report_date: str, user: str,
             track = None
         elif max_ver > 0 and major is not None and major > max_ver:
             assignment = f"excluded: version {rec.get('Version')} > {max_ver}"
+            track = None
+        elif sid in in_day and not r["in_day"] and r["auth"] is None:
+            assignment = "excluded: no TimestampAuthentication"
+            track = None
+        elif sid in in_day and not r["in_day"]:
+            # Same SessionID, authenticated on another day: that day's report.
+            assignment = f"other day: {_fmt_day(r['auth'], tz)} (auth {_fmt(r['auth'], tz)})"
             track = None
         elif track is not None:
             assignment = f"track {track}"

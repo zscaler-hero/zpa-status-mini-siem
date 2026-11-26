@@ -351,6 +351,13 @@ Notes:
   drawer shows only the report rows, flagged as no longer verifiable.
 - Records received after the report was generated are marked **late**: the
   nightly run could not see them, which explains most mismatches.
+- A record belongs to the day of its own `TimestampAuthentication`, as in the
+  report. ZPA re-authenticates long-lived tunnels inside the same SessionID
+  (new `TimestampAuthentication`, no `DISCONNECTED`): the records of that
+  SessionID authenticated on another day are listed apart, as
+  `other day: DATE (auth TIME)`. Such a row stays "In corso" and its
+  `Last Activity` (with the date) is the last traffic before the
+  re-authentication.
 - The rebuild uses the same files and code as `report_generator.py`, so a
   "match" means the report is reproducible from the logs.
 - Every access is written to the application log (`event=trace_view`).
@@ -837,7 +844,7 @@ original 17 so that loaders reading by position keep working:
 | `End Date` | Date of `Session End` (differs from `Date` when the row ends after midnight). Empty while `In corso`. |
 | `Track ID` | First SessionID of the row. Unique per report row (each SessionID belongs to exactly one row) and stable across regenerations: use it as the row key when loading the report into a database. |
 | `Sessions` / `Attempts` | SessionIDs merged into the row, and how many of them are connection attempts. |
-| `Last Activity` | Last time the row's `Bytes Rx` grew (heartbeat or DISCONNECTED time). `Bytes Tx` grows by ~4 KB per heartbeat even towards a dead client, so it is not used. |
+| `Last Activity` | Last time the row's `Bytes Rx` grew (heartbeat or DISCONNECTED time). `Bytes Tx` grows by ~4 KB per heartbeat even towards a dead client, so it is not used. `HH:MM:SS`, prefixed by the date (`YYYY-MM-DD HH:MM:SS`) when it falls on another day than the start: an "In corso" row whose tunnel ZPA only re-authenticated (same SessionID, new `TimestampAuthentication`, no DISCONNECTED) keeps the records up to the re-authentication, often the next day. |
 | `End Reason` | `disconnect`; `disconnect (idle N min)` when nothing was received for at least one heartbeat before the end; `timeout (idle N min)` when nothing was received for 10+ minutes, i.e. the broker closed a dead tunnel (dead-peer timeout, ~16 min) and `Session End` overstates the real activity; `attempts`; `in corso`. |
 | `Parallel To` | Track IDs of the same user's rows overlapping in time. |
 | `Stale Tunnel` | `yes` on a timed-out row that overlaps a row started **after** its last activity: the old tunnel was waiting for the timeout while the user already worked on the new one (typical after a network change, e.g. home to office). Two overlapping rows that both keep receiving data are **not** stale: that is a real concurrent access and is left visible. |

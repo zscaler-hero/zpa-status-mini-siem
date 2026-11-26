@@ -77,6 +77,8 @@
   }
   function mono(text, cls) { return h('code', 'tr-mono ' + (cls || ''), text); }
   function trackClass(n) { return n ? 'tk-' + (((n - 1) % 6) + 1) : 'tk-x'; }
+  /* the sid, plus the verdict for records of a sid that belong elsewhere */
+  function groupKey(r) { return r.track || !/^other day/.test(r.assignment) ? r.sid : r.sid + ' | ' + r.assignment; }
   function trackChip(n, extra) { return chip(trackClass(n) + ' tr-chip-track ' + (extra || ''), n ? 'Track ' + n : 'excluded'); }
   function clear(e) { while (e.firstChild) e.removeChild(e.firstChild); }
   function num(n) { return (n == null) ? '' : Number(n).toLocaleString('en-US'); }
@@ -532,24 +534,26 @@
     var q = f.text.trim().toLowerCase();
     var visible = d.records.filter(function (r) { return recordMatches(r, f, q); });
 
-    /* group by sid in order of first appearance */
+    /* group by sid in order of first appearance; records of the same sid
+       authenticated on another day (re-authenticated tunnel) get their own group */
     var groups = [], bySid = {};
     visible.forEach(function (r) {
-      if (!bySid[r.sid]) { bySid[r.sid] = { sid: r.sid, recs: [], track: r.track, assignment: r.assignment }; groups.push(bySid[r.sid]); }
-      bySid[r.sid].recs.push(r);
+      var key = groupKey(r);
+      if (!bySid[key]) { bySid[key] = { key: key, sid: r.sid, recs: [], track: r.track, assignment: r.assignment }; groups.push(bySid[key]); }
+      bySid[key].recs.push(r);
     });
 
     var shownRows = 0, collapsedCount = 0;
     groups.forEach(function (g) {
       var sess = sessionBySid(g.sid);
-      var collapsed = !!state.collapsedGroups[g.sid];
+      var collapsed = !!state.collapsedGroups[g.key];
       var gh = h('tr', 'tr-rec-group ' + trackClass(g.track));
       var cell = h('td', null, null, { colspan: '13' });
       append(cell, [
-        (function () { var b = btn('tr-rec-toggle', collapsed ? '▸' : '▾', 'toggle-group', { sid: g.sid }); b.setAttribute('aria-label', (collapsed ? 'Expand' : 'Collapse') + ' records of ' + g.sid); b.setAttribute('aria-expanded', String(!collapsed)); return b; })(),
+        (function () { var b = btn('tr-rec-toggle', collapsed ? '▸' : '▾', 'toggle-group', { sid: g.key }); b.setAttribute('aria-label', (collapsed ? 'Expand' : 'Collapse') + ' records of ' + g.sid); b.setAttribute('aria-expanded', String(!collapsed)); return b; })(),
         mono(g.sid, 'tr-rec-sid'),
         trackChip(g.track),
-        h('span', 'tr-muted', [num(g.recs.length) + (g.recs.length !== (sess ? sess.records : 0) ? ' of ' + num(sess.records) : '') + ' records', sess ? ', ' + sess.start + ' to ' + (sess.end || 'open') : '']),
+        h('span', 'tr-muted', [num(g.recs.length) + (g.key === g.sid && sess && g.recs.length !== sess.records ? ' of ' + num(sess.records) : '') + ' records', sess && g.key === g.sid ? ', ' + sess.start + ' to ' + (sess.end || 'open') : '']),
         g.track ? null : h('span', 'tr-rec-verdict', g.assignment),
         f.sid === g.sid ? null : btn('tr-link tr-rec-only', 'only this', 'filter-sid', { sid: g.sid })
       ]);
@@ -557,7 +561,7 @@
       tbody.appendChild(gh);
       if (collapsed) { collapsedCount += g.recs.length; return; }
 
-      var expanded = !!state.expandedGroups[g.sid];
+      var expanded = !!state.expandedGroups[g.key];
       var i = 0;
       while (i < g.recs.length) {
         var r = g.recs[i];
@@ -574,7 +578,7 @@
           append(sc, [h('span', 'tr-rec-dups-dot'), '+' + num(run.length) + ' periodic AUTHENTICATED heartbeat' + (run.length === 1 ? '' : 's') +
             ' (same IPs, network and version; only counters change), ' + run[0].time + ' to ' + last.time +
             ', last Rx ' + num(last.bytes_rx) + ' / Tx ' + num(last.bytes_tx) + ' ',
-            btn('tr-link', 'show them', 'expand-dups', { sid: g.sid })]);
+            btn('tr-link', 'show them', 'expand-dups', { sid: g.key })]);
           sr.appendChild(sc);
           tbody.appendChild(sr);
           collapsedCount += run.length;
@@ -840,7 +844,7 @@
       case 'diff-toggle': { var t = Number(el.getAttribute('data-track')); state.openDiffs[t] = !state.openDiffs[t]; renderTracks(); break; }
       case 'toggle-group': { var s1 = el.getAttribute('data-sid'); state.collapsedGroups[s1] = !state.collapsedGroups[s1]; renderRecords(); break; }
       case 'expand-dups': { state.expandedGroups[el.getAttribute('data-sid')] = true; renderRecords(); break; }
-      case 'collapse-all': { state.data.records.forEach(function (r) { state.collapsedGroups[r.sid] = true; }); renderRecords(); break; }
+      case 'collapse-all': { state.data.records.forEach(function (r) { state.collapsedGroups[groupKey(r)] = true; }); renderRecords(); break; }
       case 'expand-all': { state.collapsedGroups = {}; renderRecords(); break; }
       case 'nav': { var tg = $(el.getAttribute('data-target')); if (tg) tg.scrollIntoView({ behavior: 'smooth', block: 'start' }); break; }
       case 'export': {

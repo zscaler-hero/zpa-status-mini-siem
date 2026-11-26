@@ -59,7 +59,7 @@
         { key: "session_end", label: "End", group: "Session", w: 90, in: [L, M, F], get: function (r) { return str(r.session_end); } },
         { key: "end_date", label: "End Date", group: "Session", w: 95, in: [F], get: function (r) { return str(r.end_date); } },
         { key: "duration", label: "Duration", group: "Session", w: 85, in: [L, M, F], get: function (r) { return str(r.duration); } },
-        { key: "last_activity", label: "Last Activity", group: "Session", w: 95, in: [M, F], title: "Last time the row received data",
+        { key: "last_activity", label: "Last Activity", group: "Session", w: 140, in: [M, F], title: "Last time the row received data",
           get: function (r) { return str(r.last_activity); } },
         { key: "end_reason", label: "End Reason", group: "Session", w: 190, in: [L, M, F],
           title: "disconnect, timeout (the broker closed an idle tunnel), attempts, in corso",
