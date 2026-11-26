@@ -688,6 +688,31 @@ for key in SFTP_HOST SFTP_PORT SFTP_USERNAME SFTP_REMOTE_PATH SFTP_REMOTE_PATTER
 done
 CFG_SITES_GENERATE_KEY=false
 
+# The dashboard and `sites options` keep their choices in options.json, which
+# wins over config.ini: propose those values, so a re-run keeps what is in use.
+SITES_OPTIONS_FILE="$SITES_DIR/options.json"
+if [ -f "$SITES_OPTIONS_FILE" ]; then
+    while IFS='=' read -r opt_key opt_val; do
+        case "$opt_key" in
+            enrich) CFG_SITES_REPORT_ENRICHMENT="$opt_val" ;;
+            share_report) CFG_SITES_SHARE_REPORT="$opt_val" ;;
+        esac
+    done < <(python3 - "$SITES_OPTIONS_FILE" <<'PYEOF' 2>/dev/null
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+except (OSError, ValueError):
+    sys.exit(0)
+if isinstance(data, dict):
+    if isinstance(data.get("enrich"), bool):
+        print("enrich=" + ("true" if data["enrich"] else "false"))
+    if data.get("share_report") in ("standard", "sites"):
+        print("share_report=" + data["share_report"])
+PYEOF
+)
+fi
+
 if [ "$CFG_SITES_ENABLED" = true ]; then
     [ "$SITES_PROFILE_LOADED" = true ] && info "Catalog column mapping proposed from sites-profile.ini."
     info "Answer none (or leave empty) to load the catalog only by hand (zpa-siem-ctl sites import)."
@@ -772,6 +797,18 @@ if [ "$CFG_SITES_ENABLED" = true ]; then
     fi
     prompt CFG_SITES_TRUSTED_NETWORKS "Trusted Network names that enable the lookup (comma separated, empty = any)" "$EXISTING_SITES_TRUSTED_NETWORKS"
 
+    info "Report options. The standard report never changes; with enrichment on, every"
+    info "run also writes the \"+ sites\" files (<report>.sites.xlsx/.sites.csv)."
+    prompt_yesno CFG_SITES_REPORT_ENRICHMENT "Write the report with sites (enrichment) too? (yes/no)" \
+        "$([ "$CFG_SITES_REPORT_ENRICHMENT" = "true" ] && echo "yes" || echo "no")"
+    if [ "$CFG_SITES_REPORT_ENRICHMENT" = true ]; then
+        while true; do
+            prompt CFG_SITES_SHARE_REPORT "Report sent to the share: standard (unchanged) or sites" "$CFG_SITES_SHARE_REPORT"
+            [[ "$CFG_SITES_SHARE_REPORT" == "standard" || "$CFG_SITES_SHARE_REPORT" == "sites" ]] && break
+            warn "Answer standard or sites."
+        done
+    fi
+
     prompt_yesno SITES_ADVANCED "Review catalog columns and thresholds? (yes/no)" "no"
     if [ "$SITES_ADVANCED" = true ]; then
         prompt CFG_SITES_ENCODING "File encoding" "$CFG_SITES_ENCODING"
@@ -854,7 +891,12 @@ if [ "$CFG_SITES_ENABLED" = true ]; then
     echo -e "  Catalog auth:   ${BOLD}${CFG_SITES_SFTP_AUTH}${NC}, host key ${BOLD}${CFG_SITES_SFTP_HOST_KEY_MODE}${NC}"
     echo -e "  Catalog fetch:  ${BOLD}daily at ${CFG_SITES_FETCH_SCHEDULE}${NC}"
   fi
-  echo -e "  Report options: changed from the dashboard Sites page or zpa-siem-ctl sites options"
+  if [ "$CFG_SITES_REPORT_ENRICHMENT" = true ]; then
+    echo -e "  Site report:    ${BOLD}on${NC} (standard + \"+ sites\" files), share gets ${BOLD}$CFG_SITES_SHARE_REPORT${NC}"
+  else
+    echo -e "  Site report:    ${BOLD}off${NC} (standard report only)"
+  fi
+  echo -e "  (later: dashboard Sites page or zpa-siem-ctl sites options)"
   echo -e "                  (standard report always written; share sends the standard one by default)"
 fi
 echo
@@ -1205,8 +1247,9 @@ max_drop_pct = $CFG_SITES_MAX_DROP_PCT
 max_age_days = $CFG_SITES_MAX_AGE_DAYS
 # Archived catalog versions kept (days)
 archive_retention_days = $CFG_SITES_ARCHIVE_RETENTION_DAYS
-# --- Report options (initial values: the dashboard Sites page and
-#     `zpa-siem-ctl sites options` change them in $SITES_DIR/options.json) ---
+# --- Report options (set by install.sh; the dashboard Sites page and
+#     `zpa-siem-ctl sites options` change them in $SITES_DIR/options.json,
+#     which wins over these values until the next install.sh run) ---
 # true: every run also writes <report>.sites.xlsx/.sites.csv with the site
 # columns; the standard report never changes
 report_enrichment = $CFG_SITES_REPORT_ENRICHMENT
@@ -1216,6 +1259,13 @@ CFGEOF
 
 chmod 600 "$CONFIG_FILE"
 success "Configuration saved to $CONFIG_FILE"
+
+# The report options just answered are the ones in use: drop the runtime
+# override (options.json), whose values were proposed as defaults above.
+if [ -f "$SITES_OPTIONS_FILE" ]; then
+    rm -f "$SITES_OPTIONS_FILE"
+    info "Report options from config.ini apply (previous dashboard choices were the defaults)."
+fi
 
 # ---------- 7. systemd units (T019) ----------
 

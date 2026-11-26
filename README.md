@@ -78,7 +78,9 @@ The installer will prompt for:
 - HTTPS certificate: a CA-issued one (recommended) or a self-signed one
 - Site enrichment (optional): SFTP source of the network catalog (or `none`
   for manual import only), host key, column mapping (proposed from
-  `sites-profile.ini` when it is shipped in the zip)
+  `sites-profile.ini` when it is shipped in the zip), whether to also write
+  the report with sites and which report the share receives (standard by
+  default)
 
 ### Manage
 
@@ -409,7 +411,7 @@ See `config/config.ini.example` for all options with documentation.
 | `reports` | output_dir (default `/opt/zpa-siem/reports`), schedule, retention_days, filename_pattern |
 | `dashboard` | enabled, port, username, password_hash, session_timeout, enable_on_demand, on_demand_cutoff |
 | `share` | enabled, method (smb/scp), credentials |
-| `sites` | enabled, SFTP source and host key, column mapping, acceptance thresholds, initial report options `report_enrichment` / `share_report` (see [Site enrichment](#-site-enrichment)) |
+| `sites` | enabled, SFTP source and host key, column mapping, acceptance thresholds, report options `report_enrichment` / `share_report` (asked by the installer) (see [Site enrichment](#-site-enrichment)) |
 
 ### Version Filter
 
@@ -483,6 +485,9 @@ options) or with `zpa-siem-ctl sites options`:
 Both versions are downloadable from the dashboard ("Excel + sites", "CSV +
 sites"). The choice is stored in `<sites_dir>/options.json`; until it is first
 changed, `report_enrichment` and `share_report` in config.ini apply.
+`install.sh` (full run or `--configure`) proposes the values in use, including
+dashboard choices, writes the answers to config.ini and removes
+`options.json`, so the installer answers are the ones that apply.
 Changes apply from the next run (nightly, `regen` or "Generate today's
 report now").
 
@@ -531,7 +536,11 @@ sudo bash install.sh --configure    # "Site Enrichment" block (full install on f
 ```
 
 The installer asks for the SFTP host, user, remote file (or directory +
-pattern, newest match wins), authentication and host key check:
+pattern, newest match wins), authentication and host key check, then the two
+report options (see [Switching it on and off](#switching-it-on-and-off-and-what-goes-to-the-share)):
+"Write the report with sites (enrichment) too?" and, when yes, "Report sent to
+the share: standard (unchanged) or sites". With `standard` the share keeps
+getting exactly the report it got before.
 
 - **Key** (recommended): the installer can generate an ed25519 key pair and
   prints the public key to send to the SFTP server owner.

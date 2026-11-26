@@ -184,9 +184,9 @@ max_age_days = 7
 # Archived catalog versions are kept this many days (the newest older one
 # and the current one are always kept)
 archive_retention_days = 30
-# --- Report options (initial values: the dashboard Sites page and
+# --- Report options (asked by install.sh; the dashboard Sites page and
 #     `zpa-siem-ctl sites options` change them in <sites_dir>/options.json,
-#     which then wins over these two keys) ---
+#     which then wins over these two keys until the next install.sh run) ---
 # true: every run also writes the .sites.xlsx/.sites.csv variant
 report_enrichment = true
 # Report the share upload sends: standard or sites (with enrichment off the
