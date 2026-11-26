@@ -6,6 +6,12 @@
 {% if sites_banner %}
 <div class="card banner-warn">{{ sites_banner }} <a href="/sites">Site catalog</a></div>
 {% endif %}
+{% if sites_options %}
+<p class="muted small">Site enrichment: <strong>{{ "on" if sites_options.enrich else "off" }}</strong>{% if sites_options.enrich %}
+(the "+ sites" files are generated next to the standard ones; the share receives the
+<strong>{{ "report with sites" if sites_options.share_report == "sites" else "standard report" }}</strong>){% endif %}.
+<a href="/sites#report-options">Change</a></p>
+{% endif %}
 
 <div class="card">
     <form class="search-form" action="/search" method="GET">
@@ -85,6 +91,8 @@
                 {{ r.session_count }} sessions
                 <a href="/report/{{ r.date }}/download" class="btn btn-sm" style="margin-left: 0.5rem;">Excel</a>
                 {% if r.has_csv %}<a href="/report/{{ r.date }}/download/csv" class="btn btn-sm" style="margin-left: 0.3rem;">CSV</a>{% endif %}
+                {% if "xlsx" in r.sites_files %}<a href="/report/{{ r.date }}/download/sites" class="btn btn-sm" style="margin-left: 0.3rem;" title="Standard columns plus the site columns">Excel + sites</a>{% endif %}
+                {% if "csv" in r.sites_files %}<a href="/report/{{ r.date }}/download/sites/csv" class="btn btn-sm" style="margin-left: 0.3rem;" title="Standard columns plus the site columns">CSV + sites</a>{% endif %}
             </span>
         </li>
         {% endfor %}

@@ -425,8 +425,10 @@ relying on the daily timer. The `regen` subcommand never uploads — keep using
 
 ## 🏢 Site enrichment
 
-Optional (disabled by default). When enabled, every report row gets six more
-columns telling **from which customer site** the user connected:
+Optional (disabled by default). When enabled, each run writes, next to the
+standard report (which never changes), a second one with six more columns
+telling **from which customer site** the user connected:
+`<report>.sites.xlsx` and `<report>.sites.csv`.
 
 | Column | Content |
 |--------|---------|
@@ -436,10 +438,41 @@ columns telling **from which customer site** the user connected:
 | `Site Match` | `matched`, `ambiguous`, `no_match`, `no_private_ip`, `not_trusted`, `catalog_unavailable` |
 | `Other Sites` | Sites of the row's other private IPs (rows that merged sessions from several sites) |
 
+`Site`, `Site City` and `Site Region` carry a catalog value as it is, so in
+the files they are headed with the catalog's own column names (`col_site_name`,
+`col_city`, `col_region`). A name already used by another report column (the
+neutral default `city` against `City`) keeps the fixed name above.
+
+### Switching it on and off, and what goes to the share
+
+Two options change at run time, from the dashboard **Sites** page (Report
+options) or with `zpa-siem-ctl sites options`:
+
+- **Enrichment on/off**: off means only the standard report is written (an
+  enriched file left by an earlier run of the same day is removed when the day
+  is regenerated). The catalog keeps updating either way.
+- **Report sent to the share**: `standard` (default) or `sites`. With
+  enrichment off the share always gets the standard report. The enriched file
+  keeps its own name (`.sites.xlsx` or `.sites.csv`, per `[share] format`).
+
+Both versions are downloadable from the dashboard ("Excel + sites", "CSV +
+sites"). The choice is stored in `<sites_dir>/options.json`; until it is first
+changed, `report_enrichment` and `share_report` in config.ini apply.
+Changes apply from the next run (nightly, `regen` or "Generate today's
+report now").
+
+```bash
+sudo zpa-siem-ctl sites options                       # show
+sudo zpa-siem-ctl sites options --enrich off
+sudo zpa-siem-ctl sites options --enrich on --share sites
+sudo zpa-siem-ctl sites options --reset               # back to config.ini
+```
+
 The site comes from the customer **network catalog**, a CSV export with one
 row per site (name, type, status, city, region, networks, default gateway and
 mask), fetched daily via SFTP. Disabled means the reports keep exactly the
-previous columns, byte for byte.
+previous columns, byte for byte; the standard report is the same whether the
+enrichment is on or off.
 
 ### How the site is found
 
@@ -549,6 +582,10 @@ day can be explained); regenerating a day always uses the current catalog.
 - **Sites** page: catalog state and age, counts, data-quality report with
   filters, last update attempts. The home page shows a banner when the
   catalog is missing, stale or the last update was rejected.
+- **Report options** on the Sites page: enrichment on/off and the report sent
+  to the share (see above).
+- Report list and report page: "Excel + sites" and "CSV + sites" downloads
+  next to the standard ones when the enriched files exist.
 - Report page: Site columns plus a filter by site and by match outcome.
 - Search: **by site** (any part of the name; main or other sites).
 
@@ -970,9 +1007,11 @@ for `stale_tunnel` and `via_pse`, a list for `parallel_to`) plus
 `session_ids` (array of raw SessionIDs that contributed to the row) and, only
 when `trim_stale_end` shortened the row, `logged_end`.
 
-With [site enrichment](#-site-enrichment) enabled, six columns follow:
-`Site`, `Site Type`, `Site City`, `Site Region`, `Site Match`, `Other Sites`
-(JSON: `site`, `site_type`, `site_city`, `site_region`, `site_match`,
+With [site enrichment](#-site-enrichment) on, the `.sites.xlsx` and
+`.sites.csv` files add six columns after these: `Site`, `Site Type`,
+`Site City`, `Site Region`, `Site Match`, `Other Sites` (the first, third and
+fourth headed with the catalog's column names). The JSON report (one per day)
+then carries them for every row (JSON: `site`, `site_type`, `site_city`, `site_region`, `site_match`,
 `other_sites` as a list, plus `site_candidates`, the list of names behind an
 ambiguous `site`).
 

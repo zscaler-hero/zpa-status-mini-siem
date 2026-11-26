@@ -6,6 +6,8 @@
     <span>
         <a href="/report/{{ date }}/download" class="btn">Excel</a>
         {% if has_csv %}<a href="/report/{{ date }}/download/csv" class="btn">CSV</a>{% endif %}
+        {% if "xlsx" in sites_files %}<a href="/report/{{ date }}/download/sites" class="btn" title="Standard columns plus the site columns">Excel + sites</a>{% endif %}
+        {% if "csv" in sites_files %}<a href="/report/{{ date }}/download/sites/csv" class="btn" title="Standard columns plus the site columns">CSV + sites</a>{% endif %}
     </span>
 </div>
 
@@ -49,10 +51,10 @@
                 <th>Platform</th>
                 <th>Version</th>
                 <th>Trusted Net</th>
-                {% if has_sites %}<th title="Site of the main private IP (network catalog, longest prefix)">Site</th>
+                {% if has_sites %}<th title="Site of the main private IP (network catalog, longest prefix)">{{ site_labels["Site"] }}</th>
                 <th>Site Type</th>
-                <th>Site City</th>
-                <th>Site Region</th>
+                <th>{{ site_labels["Site City"] }}</th>
+                <th>{{ site_labels["Site Region"] }}</th>
                 <th title="matched, ambiguous, no_match, no_private_ip, not_trusted, catalog_unavailable">Site Match</th>
                 <th title="Sites of the other private IPs of a merged row">Other Sites</th>{% endif %}
                 <th>Bytes Rx</th>

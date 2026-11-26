@@ -14,8 +14,12 @@ from datetime import datetime
 
 import site_catalog as sc
 import site_fetch as sf
+import site_options
+from app_logger import get_logger
 
 EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_DISABLED = 0, 1, 2, 3
+
+log = get_logger(__name__)
 
 QUALITY_LABELS = sc.QUALITY_LABELS
 
@@ -46,13 +50,22 @@ def add_parser(sub) -> None:
     rb = s.add_parser("rollback", help="Make an archived version current again")
     rb.add_argument("version", help="Archive file name, timestamp prefix or sha8")
     s.add_parser("test-connection", help="Connect to SFTP and check the remote file")
+    o = s.add_parser("options", help="Show or change the report options (also on the "
+                                     "dashboard Sites page)")
+    o.add_argument("--enrich", choices=("on", "off"), default=None,
+                   help="Also write the report with the site columns")
+    o.add_argument("--share", choices=("standard", "sites"), default=None,
+                   help="Report variant the share upload sends")
+    o.add_argument("--reset", action="store_true",
+                   help="Forget the changes: config.ini values apply again")
+    o.add_argument("--json", action="store_true")
 
 
 def run(args, config) -> int:
     cmd = getattr(args, "sites_command", None)
     if not cmd:
         print("usage: zpa-siem-ctl sites {fetch,import,validate,status,lookup,quality,"
-              "history,rollback,test-connection}", file=sys.stderr)
+              "history,rollback,test-connection,options}", file=sys.stderr)
         return EXIT_USAGE
     if cmd != "validate" and not config.sites_enabled:
         print("Site enrichment is disabled ([sites] enabled = false in config.ini).")
@@ -60,7 +73,7 @@ def run(args, config) -> int:
     handler = {
         "fetch": _fetch, "import": _import, "validate": _validate, "status": _status,
         "lookup": _lookup, "quality": _quality, "history": _history,
-        "rollback": _rollback, "test-connection": _test_connection,
+        "rollback": _rollback, "test-connection": _test_connection, "options": _options,
     }[cmd]
     try:
         return handler(args, config)
@@ -171,7 +184,8 @@ def status_dict(config, attempts_limit: int = 10) -> dict:
     return {"enabled": config.sites_enabled, "state": stale["state"],
             "age_days": None if stale["age_days"] is None else round(stale["age_days"], 2),
             "max_age_days": config.sites_max_age_days,
-            "current": status.get("current"), "attempts": status.get("attempts", [])[:attempts_limit]}
+            "current": status.get("current"), "attempts": status.get("attempts", [])[:attempts_limit],
+            "options": site_options.get(config)}
 
 
 def _status(args, config) -> int:
@@ -198,6 +212,8 @@ def _status(args, config) -> int:
         print(f"Last fetch:  {_attempt_line(d['attempts'][0])}")
         for a in d["attempts"][1:]:
             print(f"             {_attempt_line(a)}")
+    for line in options_lines(config):
+        print(line)
     return EXIT_OK if d["state"] == "ok" and not err else EXIT_FAIL
 
 
@@ -298,6 +314,43 @@ def _test_connection(args, config) -> int:
     return EXIT_OK
 
 
+def _options(args, config) -> int:
+    changed = args.reset or args.enrich is not None or args.share is not None
+    if args.reset:
+        opts = site_options.reset(config)
+    elif changed:
+        opts = site_options.set_options(
+            config, by="cli", enrich=None if args.enrich is None else args.enrich == "on",
+            share_report=args.share)
+    else:
+        opts = site_options.get(config)
+    if changed:
+        log.info("event=sites_options_changed by=cli enrich=%s share_report=%s reset=%s",
+                    opts["enrich"], opts["share_report"], args.reset)
+    if args.json:
+        print(json.dumps(opts, indent=2))
+        return EXIT_OK
+    for line in options_lines(config, opts):
+        print(line)
+    return EXIT_OK
+
+
+def options_lines(config, opts=None):
+    opts = opts or site_options.get(config)
+    share = opts["share_report"] if opts["enrich"] else "standard"
+    lines = [f"Enrichment:  {'on' if opts['enrich'] else 'off'}"
+             + (" (standard report plus the .sites.xlsx/.sites.csv variant)" if opts["enrich"]
+                else " (standard report only)"),
+             f"Share sends: {share} report"
+             + ("" if config.share_enabled else " (share upload disabled in config.ini)")]
+    if opts["source"] == "options.json":
+        lines.append(f"Changed:     {_fmt_at(opts['changed_at'])} by {opts['changed_by']} "
+                     "(`sites options --reset` restores the config.ini values)")
+    else:
+        lines.append("Source:      config.ini defaults")
+    return lines
+
+
 # --- Integration with health / selftest -----------------------------------------------
 
 
@@ -330,4 +383,5 @@ def health_lines(config):
     last = d["attempts"][0] if d["attempts"] else None
     if last and last.get("outcome") in ("rejected", "failed"):
         lines.append(f"  last attempt: {_attempt_line(last)}")
+    lines += ["  " + line for line in options_lines(config)]
     return ok, lines

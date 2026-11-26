@@ -104,10 +104,13 @@ scp_username =
 scp_password =
 
 [sites]
-# Site enrichment: add Site, Site Type, Site City, Site Region, Site Match and
-# Other Sites to every report row, looked up by the row's private IP in the
-# customer network catalog (a CSV export, one row per site). Disabled = the
-# reports keep exactly their previous columns and bytes.
+# Site enrichment: an extra report <name>.sites.xlsx / .sites.csv with the
+# standard columns plus Site, Site Type, Site City, Site Region, Site Match
+# and Other Sites, looked up by the row's private IP in the customer network
+# catalog (a CSV export, one row per site). Site, Site City and Site Region
+# are labelled with the catalog's own headers (col_site_name, col_city,
+# col_region) unless that name is already used by another column. The
+# standard report never changes. Disabled = everything exactly as before.
 enabled = false
 # State directory: current.csv (accepted catalog), status.json, archive/,
 # known_hosts, incoming/
@@ -181,3 +184,11 @@ max_age_days = 7
 # Archived catalog versions are kept this many days (the newest older one
 # and the current one are always kept)
 archive_retention_days = 30
+# --- Report options (initial values: the dashboard Sites page and
+#     `zpa-siem-ctl sites options` change them in <sites_dir>/options.json,
+#     which then wins over these two keys) ---
+# true: every run also writes the .sites.xlsx/.sites.csv variant
+report_enrichment = true
+# Report the share upload sends: standard or sites (with enrichment off the
+# share always receives the standard one)
+share_report = standard

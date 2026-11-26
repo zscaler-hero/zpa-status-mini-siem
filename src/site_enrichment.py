@@ -21,8 +21,36 @@ SITE_COLUMNS = [
 ]
 
 
-def report_columns(base_columns: list, enabled: bool) -> list:
-    return base_columns + SITE_COLUMNS if enabled else base_columns
+# The enriched report variant: `<name>.sites.xlsx` / `<name>.sites.csv`.
+# The standard `<name>.xlsx` / `.csv` keep the standard columns only.
+SITES_SUFFIX = ".sites"
+
+# These columns carry a catalog value unchanged, so the enriched report
+# labels them with the catalog's own header (col_site_name, col_city,
+# col_region). Site Type is derived from several columns and keeps its name.
+_CATALOG_HEADER_OF = {
+    "Site": "sites_col_site_name",
+    "Site City": "sites_col_city",
+    "Site Region": "sites_col_region",
+}
+
+
+def site_labels(cfg, base_columns: list) -> Dict[str, str]:
+    """Header label of each site column.
+
+    A catalog header that is empty, or equal (ignoring case) to another
+    column of the report, keeps the fixed name: two columns called "City"
+    would be ambiguous in Excel.
+    """
+    labels = {c: c for c in SITE_COLUMNS}
+    taken = {c.casefold() for c in base_columns} | {
+        c.casefold() for c in SITE_COLUMNS if c not in _CATALOG_HEADER_OF}
+    for col, attr in _CATALOG_HEADER_OF.items():
+        header = (getattr(cfg, attr) or "").strip()
+        if header and header.casefold() not in taken:
+            labels[col] = header
+        taken.add(labels[col].casefold())
+    return labels
 
 
 def _apply(row: dict, res: LookupResult, other_sites: List[str]) -> None:

@@ -14,7 +14,9 @@ import pytest
 from openpyxl import load_workbook
 
 from session_parser import REPORT_COLUMNS
-from site_enrichment import SITE_COLUMNS
+import site_options
+from config import Config
+from site_enrichment import SITE_COLUMNS, site_labels
 
 from tests.conftest import (PROJECT_ROOT, make_catalog_csv, session_lines, site_row,
                             write_config)
@@ -64,7 +66,24 @@ def _run(tmp_path, cfg_path, extra=()):
 
 def _paths(out):
     base = out / f"zpa-report-{REPORT_DATE}"
-    return {ext: str(base) + ext for ext in (".csv", ".json", ".xlsx", ".summary.json")}
+    return {ext: str(base) + ext for ext in (".csv", ".json", ".xlsx", ".summary.json",
+                                             ".sites.csv", ".sites.xlsx")}
+
+
+# Default mapping (tests/conftest.py): col_site_name = site_name, col_city =
+# city (taken by the standard "City" column), col_region = region.
+SITES_HEADERS = REPORT_COLUMNS + ["site_name", "Site Type", "Site City", "region",
+                                  "Site Match", "Other Sites"]
+
+
+def _csv_header(path):
+    with open(path, encoding="utf-8-sig") as f:
+        return next(csv.reader(f, delimiter=";"))
+
+
+def _xlsx_rows(path):
+    ws = load_workbook(path, read_only=True).active
+    return [[c.value for c in row] for row in ws.iter_rows()]
 
 
 @pytest.fixture
@@ -103,15 +122,14 @@ def test_outcomes_per_case(tmp_path, enabled):
 def test_columns_in_all_formats(tmp_path, enabled):
     out, _ = _run(tmp_path, enabled)
     p = _paths(out)
-    expected = REPORT_COLUMNS + SITE_COLUMNS
-    with open(p[".csv"], encoding="utf-8-sig") as f:
-        header = next(csv.reader(f, delimiter=";"))
-    assert header == expected
-    ws = load_workbook(p[".xlsx"], read_only=True).active
-    assert [c.value for c in next(ws.iter_rows(max_row=1))] == expected
+    assert _csv_header(p[".csv"]) == REPORT_COLUMNS
+    assert _xlsx_rows(p[".xlsx"])[0] == REPORT_COLUMNS
+    assert _csv_header(p[".sites.csv"]) == SITES_HEADERS
+    assert _xlsx_rows(p[".sites.xlsx"])[0] == SITES_HEADERS
     with open(p[".summary.json"]) as f:
         summary = json.load(f)
     assert summary["site_names"] == ["ATM C1", "FILIALE B", "RECAPITO C2", "SEDE A"]
+    assert summary["has_sites_csv"] and summary["has_sites_xlsx"]
     for row in _rows_by_user(p[".json"]).values():
         assert {"site", "site_type", "site_city", "site_region", "site_match",
                 "other_sites", "site_candidates"} <= set(row)
@@ -137,19 +155,54 @@ def test_trusted_networks_filter(tmp_path):
     assert rows["u1"]["site_match"] == "not_trusted"
 
 
-def test_disabled_keeps_previous_output(tmp_path):
+@pytest.mark.parametrize("how", ["config_disabled", "switched_off"])
+def test_off_keeps_previous_output(tmp_path, how):
     sites_dir = tmp_path / "sites"
     sites_dir.mkdir()
     (sites_dir / "current.csv").write_bytes(make_catalog_csv(CATALOG_ROWS))
-    cfg = write_config(tmp_path / "config.ini", sites_dir, enabled="false")
+    if how == "config_disabled":
+        cfg = write_config(tmp_path / "config.ini", sites_dir, enabled="false")
+    else:
+        cfg = write_config(tmp_path / "config.ini", sites_dir)
+        site_options.set_options(Config(cfg), by="test", enrich=False)
     out, _ = _run(tmp_path, cfg)
     p = _paths(out)
-    with open(p[".csv"], encoding="utf-8-sig") as f:
-        assert next(csv.reader(f, delimiter=";")) == REPORT_COLUMNS
+    assert _csv_header(p[".csv"]) == REPORT_COLUMNS
+    assert not os.path.exists(p[".sites.csv"]) and not os.path.exists(p[".sites.xlsx"])
     with open(p[".json"]) as f:
         assert not any("site_match" in r for r in json.load(f)["sessions"])
     with open(p[".summary.json"]) as f:
-        assert "site_names" not in json.load(f)
+        summary = json.load(f)
+    assert "site_names" not in summary and "has_sites_xlsx" not in summary
+
+
+def test_standard_files_identical_with_enrichment_on(tmp_path, enabled):
+    on, _ = _run(tmp_path, enabled, ("--output-dir", str(tmp_path / "on")))
+    off_cfg = write_config(tmp_path / "off.ini", tmp_path / "sites", enabled="false")
+    off, _ = _run(tmp_path, off_cfg, ("--output-dir", str(tmp_path / "off")))
+    p_on, p_off = _paths(tmp_path / "on"), _paths(tmp_path / "off")
+    with open(p_on[".csv"], "rb") as a, open(p_off[".csv"], "rb") as b:
+        assert a.read() == b.read()
+    assert _xlsx_rows(p_on[".xlsx"]) == _xlsx_rows(p_off[".xlsx"])
+
+
+def test_switching_off_removes_old_variant(tmp_path, enabled):
+    out, _ = _run(tmp_path, enabled)
+    p = _paths(out)
+    assert os.path.exists(p[".sites.xlsx"])
+    site_options.set_options(Config(enabled), by="test", enrich=False)
+    _run(tmp_path, enabled)
+    assert not os.path.exists(p[".sites.xlsx"]) and not os.path.exists(p[".sites.csv"])
+    assert os.path.exists(p[".xlsx"])
+
+
+def test_site_labels_avoid_duplicate_names(tmp_path):
+    cfg = Config(write_config(tmp_path / "c.ini", tmp_path, col_site_name="u_denominazione",
+                              col_city="u_comune", col_region="u_denominazione"))
+    labels = site_labels(cfg, REPORT_COLUMNS)
+    assert labels["Site"] == "u_denominazione" and labels["Site City"] == "u_comune"
+    assert labels["Site Region"] == "Site Region"   # same header as Site
+    assert labels["Site Type"] == "Site Type"
 
 
 def test_bad_sites_settings_do_not_fail_report(tmp_path):
@@ -172,10 +225,10 @@ def test_formula_values_are_neutralized(tmp_path):
     (sites_dir / "current.csv").write_bytes(make_catalog_csv(rows))
     out, _ = _run(tmp_path, write_config(tmp_path / "config.ini", sites_dir))
     p = _paths(out)
-    with open(p[".csv"], encoding="utf-8-sig") as f:
+    with open(p[".sites.csv"], encoding="utf-8-sig") as f:
         text = f.read()
     assert "'=HYPERLINK" in text and "'+ROMA" in text
-    ws = load_workbook(p[".xlsx"]).active
+    ws = load_workbook(p[".sites.xlsx"]).active
     cells = [c for row in ws.iter_rows() for c in row if c.value == evil]
     assert cells and all(c.data_type == "s" for c in cells)
     assert _rows_by_user(p[".json"])["u1"]["site"] == evil

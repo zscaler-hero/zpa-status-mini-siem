@@ -31,6 +31,35 @@
     {% endif %}
 </div>
 
+<div class="card" id="report-options">
+    <h2>Report options</h2>
+    <p>
+        Site enrichment is <strong>{{ "ON" if options.enrich else "OFF" }}</strong>.
+        {% if options.enrich %}Every report run writes the standard Excel and CSV (unchanged) and,
+        next to them, the "+ sites" files with the site columns.{% else %}Reports are written
+        with the standard columns only; the catalog keeps updating.{% endif %}
+    </p>
+    <form method="POST" action="{{ url_for('sites_options') }}" class="inline-form">
+        <input type="hidden" name="enrich" value="{{ 'off' if options.enrich else 'on' }}">
+        <button type="submit" class="btn">{{ "Turn enrichment off" if options.enrich else "Turn enrichment on" }}</button>
+    </form>
+    <form method="POST" action="{{ url_for('sites_options') }}" class="inline-form" style="margin-top: 0.8rem;">
+        <fieldset{% if not options.enrich %} disabled{% endif %}>
+            <legend>Report sent to the share by the nightly run{% if not share_enabled %} (share upload is disabled in config.ini){% endif %}</legend>
+            <label><input type="radio" name="share_report" value="standard"{% if options.share_report == "standard" %} checked{% endif %}>
+                Standard report ({{ share_format }})</label>
+            <label><input type="radio" name="share_report" value="sites"{% if options.share_report == "sites" %} checked{% endif %}>
+                Report with sites ({{ share_format }}, "+ sites" file)</label>
+            <button type="submit" class="btn btn-sm">Save</button>
+        </fieldset>
+        {% if not options.enrich %}<p class="muted small">With enrichment off the share always receives the standard report.</p>{% endif %}
+    </form>
+    <p class="muted small">Changes apply from the next report run (nightly, <code>zpa-siem-ctl regen</code> or
+        "Generate today's report now"). {% if options.source == "options.json" %}Last changed
+        {{ options.changed_at[:16]|replace("T", " ") }} by {{ options.changed_by }}.{% else %}Current values
+        are the defaults from config.ini.{% endif %}</p>
+</div>
+
 {% if quality_counts %}
 <div class="card">
     <h2>Data quality</h2>

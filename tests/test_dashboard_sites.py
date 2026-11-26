@@ -5,6 +5,7 @@ import json
 import pytest
 
 import site_fetch as sf
+import site_options
 import web_dashboard
 from config import Config
 
@@ -107,3 +108,55 @@ def test_search_by_site_skips_dates_via_sidecar(app_env, monkeypatch):
                         lambda f: loaded.append(f.name) or real(f))
     _get(client, "/search?q=nowhere&by=site")
     assert loaded and all(p.endswith(".summary.json") for p in loaded)
+
+
+def _post(client, url, data):
+    r = client.post(url, data=data, base_url="https://localhost")
+    return r.status_code
+
+
+def test_options_switch(app_env):
+    client, cfg = app_env
+    _, html = _get(client, "/sites")
+    assert "Site enrichment is <strong>ON</strong>" in html and "Turn enrichment off" in html
+    assert _post(client, "/sites/options", {"enrich": "off"}) == 302
+    assert site_options.get(cfg)["enrich"] is False
+    _, html = _get(client, "/sites")
+    assert "Site enrichment is <strong>OFF</strong>" in html and "<fieldset disabled>" in html
+    assert _post(client, "/sites/options", {"enrich": "on", "share_report": "sites"}) == 302
+    opts = site_options.get(cfg)
+    assert opts["enrich"] is True and opts["share_report"] == "sites"
+    assert opts["changed_by"].startswith("dashboard:")
+    _, html = _get(client, "/")
+    assert "Site enrichment: <strong>on</strong>" in html and "report with sites" in html
+    assert _post(client, "/sites/options", {"share_report": "all"}) == 400
+    cfg._parser.set("sites", "enabled", "false")
+    assert _post(client, "/sites/options", {"enrich": "on"}) == 404
+
+
+def test_download_both_variants(app_env):
+    client, cfg = app_env
+    reports = cfg.output_dir
+    for name, body in ((f"zpa-report-{DATE}.xlsx", b"standard"),
+                       (f"zpa-report-{DATE}.sites.xlsx", b"with sites"),
+                       (f"zpa-report-{DATE}.csv", b"std csv"),
+                       (f"zpa-report-{DATE}.sites.csv", b"sites csv")):
+        with open(f"{reports}/{name}", "wb") as f:
+            f.write(body)
+    for url, body in ((f"/report/{DATE}/download", b"standard"),
+                      (f"/report/{DATE}/download/sites", b"with sites"),
+                      (f"/report/{DATE}/download/csv", b"std csv"),
+                      (f"/report/{DATE}/download/sites/csv", b"sites csv")):
+        r = client.get(url, base_url="https://localhost")
+        assert r.status_code == 200 and r.data == body, url
+    _, html = _get(client, "/")
+    assert f"/report/{DATE}/download/sites/csv" in html
+    _, html = _get(client, f"/report/{DATE}")
+    assert "Excel + sites" in html and "CSV + sites" in html
+
+
+def test_report_headers_use_catalog_names(app_env):
+    client, cfg = app_env
+    cfg._parser.set("sites", "col_site_name", "u_denominazione")
+    _, html = _get(client, f"/report/{DATE}")
+    assert ">u_denominazione</th>" in html and ">Site City</th>" in html

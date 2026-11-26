@@ -521,6 +521,8 @@ EXISTING_SITES_MIN_SITES="50"
 EXISTING_SITES_MAX_DROP_PCT="30"
 EXISTING_SITES_MAX_AGE_DAYS="7"
 EXISTING_SITES_ARCHIVE_RETENTION_DAYS="30"
+EXISTING_SITES_REPORT_ENRICHMENT="true"
+EXISTING_SITES_SHARE_REPORT="standard"
 
 SITES_PROFILE_LOADED=false
 # Optional catalog profile shipped next to install.sh (never in the git
@@ -664,7 +666,7 @@ for key in SFTP_HOST SFTP_PORT SFTP_USERNAME SFTP_REMOTE_PATH SFTP_REMOTE_PATTER
            ENCODING DELIMITER COL_NETWORKS COL_SITE_NAME COL_SITE_TYPE COL_STATUS COL_CITY \
            COL_REGION COL_ADDRESS COL_GATEWAY COL_MASK USE_GATEWAY_SUBNET ACTIVE_STATUS_VALUES \
            MIN_PREFIX_LENGTH SITE_TYPE_MAP TRUSTED_NETWORKS MIN_SITES MAX_DROP_PCT MAX_AGE_DAYS \
-           ARCHIVE_RETENTION_DAYS; do
+           ARCHIVE_RETENTION_DAYS REPORT_ENRICHMENT SHARE_REPORT; do
     existing_var="EXISTING_SITES_${key}"
     printf -v "CFG_SITES_${key}" '%s' "${!existing_var}"
 done
@@ -836,6 +838,8 @@ if [ "$CFG_SITES_ENABLED" = true ]; then
     echo -e "  Catalog auth:   ${BOLD}${CFG_SITES_SFTP_AUTH}${NC}, host key ${BOLD}${CFG_SITES_SFTP_HOST_KEY_MODE}${NC}"
     echo -e "  Catalog fetch:  ${BOLD}daily at ${CFG_SITES_FETCH_SCHEDULE}${NC}"
   fi
+  echo -e "  Report options: changed from the dashboard Sites page or zpa-siem-ctl sites options"
+  echo -e "                  (standard report always written; share sends the standard one by default)"
 fi
 echo
 
@@ -1185,6 +1189,13 @@ max_drop_pct = $CFG_SITES_MAX_DROP_PCT
 max_age_days = $CFG_SITES_MAX_AGE_DAYS
 # Archived catalog versions kept (days)
 archive_retention_days = $CFG_SITES_ARCHIVE_RETENTION_DAYS
+# --- Report options (initial values: the dashboard Sites page and
+#     `zpa-siem-ctl sites options` change them in $SITES_DIR/options.json) ---
+# true: every run also writes <report>.sites.xlsx/.sites.csv with the site
+# columns; the standard report never changes
+report_enrichment = $CFG_SITES_REPORT_ENRICHMENT
+# Report the share upload sends: standard or sites
+share_report = $CFG_SITES_SHARE_REPORT
 CFGEOF
 
 chmod 600 "$CONFIG_FILE"

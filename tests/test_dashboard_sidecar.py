@@ -105,7 +105,7 @@ def test_search_skips_dates_without_username_match(tmp_path, monkeypatch):
     _bind_dashboard_to(out_dir)
 
     opens = _track_opens(monkeypatch)
-    reports_dir, summaries, full_jsons, _ = web_dashboard._index_reports_dir()
+    reports_dir, summaries, full_jsons, _, _ = web_dashboard._index_reports_dir()
     # Simulate search() inner logic with a query that does NOT match
     matched = False
     full_loaded = False

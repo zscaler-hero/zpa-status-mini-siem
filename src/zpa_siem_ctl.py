@@ -45,7 +45,7 @@ from datetime import datetime, timedelta
 
 from config import Config
 from app_logger import setup_logging, get_logger
-from site_enrichment import site_names_of_json_row
+from site_enrichment import SITES_SUFFIX, site_names_of_json_row
 
 log = get_logger(__name__)
 
@@ -280,8 +280,12 @@ def cmd_test_share(args, config: Config) -> int:
     else:
         output_dir = args.output_dir or config.output_dir
         ext = ".csv" if config.share_format == "csv" else ".xlsx"
+        # Same variant the nightly upload sends (standard or with sites).
+        import site_options
+        with_sites = site_options.share_variant(config) == "sites"
         candidates = sorted(
-            glob.glob(os.path.join(output_dir, f"*{ext}")),
+            (p for p in glob.glob(os.path.join(output_dir, f"*{ext}"))
+             if p.endswith(SITES_SUFFIX + ext) == with_sites),
             key=os.path.getmtime,
             reverse=True,
         )
@@ -376,6 +380,8 @@ def cmd_reindex(args, config: Config) -> int:
                 os.path.exists(os.path.join(output_dir, base + ".xlsx")),
                 (s.get("username", "") for s in sessions), site_names,
                 data.get("generated_at", datetime.now().strftime("%Y-%m-%dT%H:%M:%S")),
+                os.path.exists(os.path.join(output_dir, base + SITES_SUFFIX + ".csv")),
+                os.path.exists(os.path.join(output_dir, base + SITES_SUFFIX + ".xlsx")),
             )
             with open(sidecar_path, "w", encoding="utf-8") as f:
                 json.dump(summary, f, ensure_ascii=False)

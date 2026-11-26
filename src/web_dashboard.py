@@ -39,9 +39,11 @@ from flask import (
 import site_catalog
 import site_cli
 import site_fetch
+import site_options
 from app_logger import get_logger
 from config import Config
-from site_enrichment import site_names_of_json_row
+from session_parser import REPORT_COLUMNS
+from site_enrichment import SITES_SUFFIX, site_labels, site_names_of_json_row
 
 log = get_logger(__name__)
 
@@ -228,7 +230,8 @@ def _index_reports_dir():
     Returns three dicts keyed by date string (YYYY-MM-DD):
       - summaries: date -> filename of `*.summary.json` (the sidecar)
       - full_jsons: date -> filename of the full report `*.json`
-      - csvs: set of dates that also have a `.csv` file
+      - csvs: set of dates that also have a standard `.csv` file
+      - with_sites: date -> {"xlsx", "csv"} of the enriched variant files
 
     Single os.listdir call shared by both list and search routes.
     """
@@ -236,8 +239,9 @@ def _index_reports_dir():
     summaries = {}
     full_jsons = {}
     csvs = set()
+    with_sites = {}
     if not os.path.isdir(reports_dir):
-        return reports_dir, summaries, full_jsons, csvs
+        return reports_dir, summaries, full_jsons, csvs, with_sites
     for fname in os.listdir(reports_dir):
         m = _DATE_RE.search(fname)
         if not m:
@@ -247,9 +251,13 @@ def _index_reports_dir():
             summaries[d] = fname
         elif fname.endswith(".json"):
             full_jsons[d] = fname
+        elif fname.endswith(SITES_SUFFIX + ".xlsx"):
+            with_sites.setdefault(d, set()).add("xlsx")
+        elif fname.endswith(SITES_SUFFIX + ".csv"):
+            with_sites.setdefault(d, set()).add("csv")
         elif fname.endswith(".csv"):
             csvs.add(d)
-    return reports_dir, summaries, full_jsons, csvs
+    return reports_dir, summaries, full_jsons, csvs, with_sites
 
 
 def _list_available_reports():
@@ -261,7 +269,7 @@ def _list_available_reports():
     code falls back to loading the full JSON for that date only — running
     `zpa-siem-ctl reindex` materialises the missing sidecars.
     """
-    reports_dir, summaries, full_jsons, csvs = _index_reports_dir()
+    reports_dir, summaries, full_jsons, csvs, with_sites = _index_reports_dir()
     if not reports_dir or (not summaries and not full_jsons):
         return []
 
@@ -284,7 +292,8 @@ def _list_available_reports():
                 session_count = len(data.get("sessions", []))
             except (json.JSONDecodeError, OSError):
                 session_count = 0
-        reports.append({"date": d, "session_count": session_count, "has_csv": has_csv})
+        reports.append({"date": d, "session_count": session_count, "has_csv": has_csv,
+                        "sites_files": with_sites.get(d, set())})
     return reports
 
 
@@ -311,6 +320,7 @@ def index():
     return render_template(
         "report_list.html",
         sites_banner=_sites_banner(config),
+        sites_options=site_options.get(config) if config.sites_enabled else None,
         reports=reports,
         today_sessions=today_sessions,
         today_date=today_date,
@@ -359,7 +369,36 @@ def sites():
         quality=quality,
         quality_counts=[(c, site_catalog.QUALITY_LABELS.get(c, c), counts[c])
                         for c in site_catalog.QUALITY_CATEGORIES if counts.get(c)],
+        options=site_options.get(config),
+        share_enabled=config.share_enabled,
+        share_format=config.share_format,
     )
+
+
+@app.route("/sites/options", methods=["POST"])
+@login_required
+def sites_options():
+    """Enrichment switch and report variant for the share (sites/options.json)."""
+    config = app.config["ZPA_CONFIG"]
+    if not config.sites_enabled:
+        abort(404)
+    enrich = request.form.get("enrich")
+    share = request.form.get("share_report")
+    if enrich not in (None, "on", "off") or share not in (None, "standard", "sites"):
+        abort(400)
+    try:
+        new = site_options.set_options(
+            config, by=f"dashboard:{config.dashboard_username}",
+            enrich=None if enrich is None else enrich == "on", share_report=share)
+    except OSError as exc:
+        log.error("event=sites_options_failed error=%s", exc)
+        flash(f"Could not save the options: {exc}")
+        return redirect(url_for("sites"))
+    log.info("event=sites_options_changed by=dashboard client=%s enrich=%s share_report=%s",
+             request.remote_addr, new["enrich"], new["share_report"])
+    flash("Saved. It applies from the next report run (nightly, regen or "
+          "\"Generate today's report now\").")
+    return redirect(url_for("sites"))
 
 
 @app.route("/report/generate-today", methods=["POST"])
@@ -491,10 +530,10 @@ def report(date):
         return redirect(url_for("index"))
 
     reports_dir = _get_reports_dir()
-    has_csv = any(
-        f.endswith(".csv") and date in f
-        for f in os.listdir(reports_dir)
-    )
+    names = [f for f in os.listdir(reports_dir) if date in f]
+    has_csv = any(f.endswith(".csv") and not f.endswith(SITES_SUFFIX + ".csv") for f in names)
+    sites_files = {ext for ext in ("xlsx", "csv")
+                   if any(f.endswith(f"{SITES_SUFFIX}.{ext}") for f in names)}
 
     sessions = data.get("sessions", [])
     has_sites = any("site_match" in s for s in sessions)
@@ -511,6 +550,8 @@ def report(date):
         timezone=data.get("timezone", ""),
         generated_at=data.get("generated_at", ""),
         has_csv=has_csv,
+        sites_files=sites_files,
+        site_labels=site_labels(app.config["ZPA_CONFIG"], REPORT_COLUMNS),
     )
 
 
@@ -526,16 +567,33 @@ def download_csv(date):
     return _download_report(date, ".csv")
 
 
-def _download_report(date, ext):
+@app.route("/report/<date>/download/sites")
+@login_required
+def download_sites(date):
+    return _download_report(date, ".xlsx", with_sites=True)
+
+
+@app.route("/report/<date>/download/sites/csv")
+@login_required
+def download_sites_csv(date):
+    return _download_report(date, ".csv", with_sites=True)
+
+
+def _download_report(date, ext, with_sites=False):
     reports_dir = _get_reports_dir()
     for filename in os.listdir(reports_dir):
-        if filename.endswith(ext) and date in filename:
-            return send_file(
-                os.path.join(reports_dir, filename),
-                as_attachment=True,
-                download_name=filename,
-            )
+        if date not in filename or not filename.endswith(ext):
+            continue
+        if filename.endswith(SITES_SUFFIX + ext) != with_sites:
+            continue
+        return send_file(
+            os.path.join(reports_dir, filename),
+            as_attachment=True,
+            download_name=filename,
+        )
     label = "CSV" if ext == ".csv" else "Excel"
+    if with_sites:
+        label += " with sites"
     flash(f"{label} file not found for {date}.")
     return redirect(url_for("index"))
 
@@ -639,7 +697,7 @@ def search():
         names = [sess.get("site") or ""] + site_names_of_json_row(sess)
         return any(q_lower in n.lower() for n in names if n)
 
-    reports_dir, summaries, full_jsons, _ = _index_reports_dir()
+    reports_dir, summaries, full_jsons, _, _ = _index_reports_dir()
     results = []
 
     if reports_dir:

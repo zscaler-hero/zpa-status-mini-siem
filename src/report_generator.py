@@ -29,8 +29,10 @@ from session_parser import (
     REPORT_COLUMNS, build_sessions, day_window_utc, iter_log_records, parse_timestamp,
 )
 from config import Config
+import site_options
 from site_catalog import load_current as load_current_catalog
-from site_enrichment import SITE_COLUMNS, enrich_sessions, report_columns, site_json_fields
+from site_enrichment import (SITE_COLUMNS, SITES_SUFFIX, enrich_sessions, site_json_fields,
+                             site_labels)
 from app_logger import setup_logging, get_logger
 
 log = get_logger(__name__)
@@ -39,7 +41,8 @@ log = get_logger(__name__)
 # --- Excel generation ---
 
 
-def generate_excel(sessions: list, output_path: str, columns: list = None) -> None:
+def generate_excel(sessions: list, output_path: str, columns: list = None,
+                   headers: list = None) -> None:
     """Generate the Excel report from consolidated sessions.
 
     Uses openpyxl's write-only mode: rows are streamed straight to the XLSX
@@ -47,10 +50,12 @@ def generate_excel(sessions: list, output_path: str, columns: list = None) -> No
     accumulated during the single append pass (replacing the legacy second
     iter_rows traversal). Output is functionally identical to the legacy
     generator: same headers, same styles, same freeze_panes and auto_filter.
-    `columns` defaults to REPORT_COLUMNS (site columns are appended when the
-    site enrichment is enabled).
+    `columns` defaults to REPORT_COLUMNS (the enriched variant appends the
+    site columns); `headers` are the labels written in row 1 (default: the
+    column names).
     """
     columns = columns or REPORT_COLUMNS
+    headers = headers or columns
     wb = Workbook(write_only=True)
     ws = wb.create_sheet(title="ZPA Sessions")
 
@@ -71,11 +76,13 @@ def generate_excel(sessions: list, output_path: str, columns: list = None) -> No
         for col_name in columns
     ]
 
-    max_widths = [len(c) for c in columns]
+    max_widths = [len(c) for c in headers]
 
     header_cells = []
-    for col_name in columns:
+    for col_name in headers:
         c = WriteOnlyCell(ws, value=col_name)
+        if c.data_type == "f":
+            c.data_type = "s"
         c.font = header_font
         c.fill = header_fill
         c.alignment = header_alignment
@@ -127,14 +134,18 @@ def _csv_safe(value):
     return value
 
 
-def generate_csv(sessions: list, output_path: str, columns: list = None) -> None:
+def generate_csv(sessions: list, output_path: str, columns: list = None,
+                 headers: list = None) -> None:
     """Generate a semicolon-delimited CSV report from consolidated sessions."""
     os.makedirs(os.path.dirname(output_path) or ".", exist_ok=True)
     with open(output_path, "w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(
             f, fieldnames=columns or REPORT_COLUMNS, delimiter=";", extrasaction="ignore"
         )
-        writer.writeheader()
+        if headers:
+            writer.writerow(dict(zip(writer.fieldnames, map(_csv_safe, headers))))
+        else:
+            writer.writeheader()
         safe = [c for c in (columns or ()) if c in SITE_COLUMNS]
         if not safe:
             writer.writerows(sessions)
@@ -175,7 +186,7 @@ def _session_to_json_row(s: dict) -> dict:
         "probe_public_ip": s["Probe Public IP"],
         # Present only when trim_stale_end moved Session End to Last Activity.
         **({"logged_end": s["_logged_end"]} if s.get("_logged_end") else {}),
-        # Present only when the site enrichment is enabled.
+        # Present only when the site enrichment is on.
         **(site_json_fields(s) if "Site Match" in s else {}),
     }
 
@@ -214,7 +225,8 @@ def generate_json(sessions: list, output_path: str, timezone_name: str) -> None:
 
 def generate_summary_sidecar(sessions: list, output_path: str,
                              report_date: str,
-                             has_csv: bool, has_xlsx: bool) -> None:
+                             has_csv: bool, has_xlsx: bool,
+                             has_sites_csv: bool = False, has_sites_xlsx: bool = False) -> None:
     """Write a small `{date}.summary.json` next to the full report.
 
     The dashboard reads sidecars to render the report index and to pre-filter
@@ -231,17 +243,19 @@ def generate_summary_sidecar(sessions: list, output_path: str,
         report_date, len(sessions), has_csv, has_xlsx,
         (s.get("Username") for s in sessions), site_names,
         datetime.now().strftime("%Y-%m-%dT%H:%M:%S"),
+        has_sites_csv, has_sites_xlsx,
     )
     with open(output_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, ensure_ascii=False)
 
 
 def build_summary(report_date: str, session_count: int, has_csv: bool, has_xlsx: bool,
-                  usernames, site_names, generated_at: str) -> dict:
+                  usernames, site_names, generated_at: str,
+                  has_sites_csv: bool = False, has_sites_xlsx: bool = False) -> dict:
     """Sidecar content, shared with `zpa-siem-ctl reindex`.
 
-    `site_names` is None for reports without site columns: the key is then
-    omitted, so sidecars of a disabled feature stay as before.
+    `site_names` is None for reports without site data: the site keys are
+    then omitted, so sidecars with enrichment off stay as before.
     """
     summary = {
         "date": report_date,
@@ -253,7 +267,15 @@ def build_summary(report_date: str, session_count: int, has_csv: bool, has_xlsx:
     }
     if site_names is not None:
         summary["site_names"] = sorted({n for n in site_names if n}, key=str.casefold)
+        summary["has_sites_csv"] = has_sites_csv
+        summary["has_sites_xlsx"] = has_sites_xlsx
     return summary
+
+
+def sites_variant_path(path: str) -> str:
+    """`.../zpa-report-D.xlsx` -> `.../zpa-report-D.sites.xlsx` (same for .csv)."""
+    base, ext = os.path.splitext(path)
+    return base + SITES_SUFFIX + ext
 
 
 # --- Retention cleanup ---
@@ -441,8 +463,9 @@ def main():
 
     # Site enrichment on the final rows. A missing or unreadable catalog
     # never fails the report: rows get Site Match = catalog_unavailable.
-    columns = report_columns(REPORT_COLUMNS, config.sites_enabled)
-    if config.sites_enabled and sessions:
+    # The standard files never change; the enriched variant is extra.
+    enrich = site_options.enrichment_active(config)
+    if enrich and sessions:
         catalog, error = load_current_catalog(config)
         if catalog is None:
             log.error("event=sites_catalog_unavailable reason=%s", error)
@@ -476,13 +499,32 @@ def main():
     else:
         excel_path = os.path.join(args.output_dir, f"{filename}.xlsx")
 
-    generate_excel(sessions, excel_path, columns)
+    generate_excel(sessions, excel_path)
     log.info("  Excel report: %s", excel_path)
 
     # Generate CSV report alongside Excel
     csv_path = os.path.splitext(excel_path)[0] + ".csv"
-    generate_csv(sessions, csv_path, columns)
+    generate_csv(sessions, csv_path)
     log.info("  CSV report:   %s", csv_path)
+
+    # Enriched variant (site columns appended). With enrichment off, a
+    # variant left by an earlier run of the same day is removed so the
+    # dashboard never offers site data older than the report.
+    sites_excel_path = sites_variant_path(excel_path)
+    sites_csv_path = sites_variant_path(csv_path)
+    if enrich:
+        columns = REPORT_COLUMNS + SITE_COLUMNS
+        labels = site_labels(config, REPORT_COLUMNS)
+        headers = REPORT_COLUMNS + [labels[c] for c in SITE_COLUMNS]
+        generate_excel(sessions, sites_excel_path, columns, headers)
+        generate_csv(sessions, sites_csv_path, columns, headers)
+        log.info("  With sites:   %s, %s", os.path.basename(sites_excel_path),
+                 os.path.basename(sites_csv_path))
+    else:
+        for stale in (sites_excel_path, sites_csv_path):
+            if os.path.exists(stale):
+                os.remove(stale)
+                log.info("  Removed old enriched variant: %s", os.path.basename(stale))
 
     # Generate JSON report alongside Excel
     json_path = os.path.splitext(excel_path)[0] + ".json"
@@ -496,6 +538,8 @@ def main():
         sessions, summary_path, report_date,
         has_csv=os.path.exists(csv_path),
         has_xlsx=os.path.exists(excel_path),
+        has_sites_csv=os.path.exists(sites_csv_path),
+        has_sites_xlsx=os.path.exists(sites_excel_path),
     )
     log.info("  Summary:      %s", summary_path)
 
@@ -503,7 +547,11 @@ def main():
     upload_status = "disabled"
     if config.share_enabled and not args.no_upload:
         from share_upload import upload_report
+        variant = site_options.share_variant(config)
         upload_path = csv_path if config.share_format == "csv" else excel_path
+        if variant == "sites":
+            upload_path = sites_variant_path(upload_path)
+        log.info("  Share upload:  %s report (%s)", variant, os.path.basename(upload_path))
         success, msg = upload_report(upload_path, config)
         upload_status = "ok" if success else "failed"
     elif config.share_enabled and args.no_upload:

@@ -121,7 +121,7 @@ def ensure_dirs(cfg) -> None:
         os.makedirs(d, mode=0o750, exist_ok=True)
 
 
-def _write_atomic(path: str, data: bytes, mode: int = 0o640) -> None:
+def write_atomic(path: str, data: bytes, mode: int = 0o640) -> None:
     tmp = f"{path}.tmp.{os.getpid()}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
@@ -192,7 +192,7 @@ def read_status(cfg) -> dict:
 
 def _write_status(cfg, status: dict) -> None:
     status["attempts"] = status.get("attempts", [])[:MAX_ATTEMPTS]
-    _write_atomic(_path(cfg, STATUS_FILE),
+    write_atomic(_path(cfg, STATUS_FILE),
                   json.dumps(status, indent=2, ensure_ascii=False).encode("utf-8"))
 
 
@@ -401,7 +401,7 @@ def ensure_known_hosts(cfg) -> Optional[str]:
         fps = ", ".join(sorted(set(fps)))
         raise FetchError("host_key_mismatch",
                          f"no host key matches the pinned fingerprint (server offers: {fps})")
-    _write_atomic(kh, (" ".join(found) + "\n").encode("ascii"), mode=0o600)
+    write_atomic(kh, (" ".join(found) + "\n").encode("ascii"), mode=0o600)
     return found[1]
 
 
@@ -577,7 +577,7 @@ def _archive(cfg, data: bytes, sha: str, at: datetime) -> None:
         if m and m.group(2) == sha[:8] and _sha256_file(os.path.join(adir, old)) == sha:
             os.replace(os.path.join(adir, old), os.path.join(adir, name))
             return
-    _write_atomic(os.path.join(adir, name), data)
+    write_atomic(os.path.join(adir, name), data)
 
 
 def _summary(catalog: "sc.SiteCatalog", source_name: str, accepted_at: str,
@@ -621,7 +621,7 @@ def accept_file(path: str, method: str, cfg, source_name: str = "",
                            source_name, sha)
         # Archive first: if it fails, current.csv and status.json still agree.
         _archive(cfg, data, sha, now)
-        _write_atomic(sc.current_path(cfg), data)
+        write_atomic(sc.current_path(cfg), data)
         status["current"] = _summary(catalog, source_name, now.isoformat(), now.isoformat())
         attempt = _record(cfg, status, now, method, "accepted", source_name=source_name,
                           sha256=sha, sites=catalog.counts["sites"])

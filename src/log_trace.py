@@ -32,6 +32,7 @@ from debug_tools import (
     record_time,
     rotate_count,
 )
+import site_options
 from report_generator import find_log_sources
 from site_catalog import load_current as load_current_catalog
 from site_enrichment import enrich_sessions, site_json_fields
@@ -279,7 +280,8 @@ def build_trace(config, report_date: str, user: str,
         tz, max_client_version=max_ver, decisions=decisions,
         trim_stale_end=config.trim_stale_end,
     )
-    if getattr(config, "sites_enabled", False) and rows:
+    # Same switch as the report run (config enabled and dashboard option on).
+    if getattr(config, "sites_enabled", False) and site_options.enrichment_active(config) and rows:
         catalog, _err = load_current_catalog(config)
         enrich_sessions(rows, catalog, config)
     tracks = []

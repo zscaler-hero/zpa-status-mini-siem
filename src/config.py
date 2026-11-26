@@ -10,6 +10,9 @@ from zoneinfo import ZoneInfo
 
 DEFAULT_CONFIG_PATH = "/opt/zpa-siem/config.ini"
 
+# Report uploaded to the share when site enrichment is on.
+SHARE_REPORT_VARIANTS = ("standard", "sites")
+
 DEFAULTS = {
     "general": {
         "timezone": "UTC",
@@ -97,6 +100,8 @@ DEFAULTS = {
         "max_drop_pct": "30",
         "max_age_days": "7",
         "archive_retention_days": "30",
+        "report_enrichment": "true",
+        "share_report": "standard",
     },
 }
 
@@ -315,6 +320,9 @@ class Config:
         if len(self.sites_delimiter) != 1:
             errors.append(f"delimiter must be one character or 'tab' "
                           f"(got {self._get('sites', 'delimiter')!r})")
+        share = self._sites("share_report").lower()
+        if share not in SHARE_REPORT_VARIANTS:
+            errors.append(f"share_report must be standard or sites (got {share!r})")
         if not self.sites_col_site_name or not self.sites_col_networks:
             errors.append("col_site_name and col_networks are required")
         return errors
@@ -322,6 +330,17 @@ class Config:
     @property
     def sites_enabled(self) -> bool:
         return self._sites_bool("enabled")
+
+    @property
+    def sites_report_enrichment(self) -> bool:
+        """Initial state of the dashboard enrichment switch (sites/options.json wins)."""
+        return self._sites_bool("report_enrichment")
+
+    @property
+    def sites_share_report(self) -> str:
+        """Initial report variant for the share: standard or sites."""
+        value = self._sites("share_report").lower()
+        return value if value in SHARE_REPORT_VARIANTS else DEFAULTS["sites"]["share_report"]
 
     @property
     def sites_dir(self) -> str:
