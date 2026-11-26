@@ -14,6 +14,10 @@
     var LABELS = {};
     try { LABELS = JSON.parse(view.getAttribute("data-site-labels") || "{}") || {}; } catch (e) { LABELS = {}; }
     var STORE_KEY = "zpa.reportColumns.v1";
+    // Also kept in a one-year cookie: the choice survives logout, browser
+    // restarts and a browser that blocks localStorage. Column keys only.
+    var COOKIE = "zpa_report_cols";
+    var COOKIE_MAX_AGE = 365 * 24 * 3600;
     var DEFAULT_PRESET = "medium";
     var OVERSCAN = 15;
 
@@ -147,21 +151,38 @@
     function presetKeys(name) {
         return available.filter(function (c) { return c.in.indexOf(name) !== -1; }).map(function (c) { return c.key; });
     }
+    function readCookie() {
+        var parts = document.cookie ? document.cookie.split("; ") : [];
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].indexOf(COOKIE + "=") === 0) {
+                var v = parts[i].slice(COOKIE.length + 1);
+                return /^[a-z_.]+$/.test(v) ? v.split(".") : null;
+            }
+        }
+        return null;
+    }
+    function writeCookie(keys) {
+        var attrs = "; path=/; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+        document.cookie = keys ? COOKIE + "=" + keys.join(".") + "; max-age=" + COOKIE_MAX_AGE + attrs
+                               : COOKIE + "=; max-age=0" + attrs;
+    }
     function loadSelection() {
         var saved = null;
         try { saved = JSON.parse(window.localStorage.getItem(STORE_KEY) || "null"); } catch (e) { saved = null; }
+        var cols = saved && Array.isArray(saved.cols) ? saved.cols : readCookie();
         var keys = available.map(function (c) { return c.key; });
-        if (saved && Array.isArray(saved.cols)) {
-            var ok = saved.cols.filter(function (k) { return keys.indexOf(k) !== -1; });
+        if (cols) {
+            var ok = cols.filter(function (k) { return keys.indexOf(k) !== -1; });
             if (ok.length) return ok;
         }
         return presetKeys(DEFAULT_PRESET);
     }
     function saveSelection(reset) {
+        writeCookie(reset ? null : selected);
         try {
             if (reset) window.localStorage.removeItem(STORE_KEY);
             else window.localStorage.setItem(STORE_KEY, JSON.stringify({ cols: selected }));
-        } catch (e) { /* private window or blocked storage: the choice lasts for this page only */ }
+        } catch (e) { /* blocked storage: the cookie still keeps the choice */ }
     }
     function sameSet(a, b) {
         if (a.length !== b.length) return false;

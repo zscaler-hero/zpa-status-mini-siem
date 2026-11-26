@@ -252,8 +252,9 @@ under a second and stays fluid while scrolling, sorting and filtering.
   templates: **Light** (who, when, from where), **Medium** (the default) and
   **Full** (every column, including End Date, Track ID, Sessions, Parallel To,
   Via PSE, Probe Public IP). **Reset** goes back to Medium. The choice is
-  saved in the browser (localStorage), per user and per PC; downloads always
-  contain every column.
+  saved in the browser (localStorage plus a one-year cookie holding only the
+  column names), so it survives logout and browser restarts; it is per browser
+  and per PC. Downloads always contain every column.
 - **Filter** box: words matched against user, IPs, device, city, version,
   Trusted Network, end reason, Track ID and site names (all words must match).
   With site enrichment on, the Site and Match selects narrow the rows further.
