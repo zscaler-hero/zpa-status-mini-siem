@@ -7,6 +7,7 @@ Commands:
     test-share    Upload a file to the configured share to validate connectivity
     selftest      End-to-end production smoke test (no side effects)
     sites         Network catalog for site enrichment (see site_cli.py)
+    help          Every command with its options (`help COMMAND` for details)
 
 Debug / forensics (read-only on the raw logs, see debug_tools.py):
     rawlog        Raw ZPA records of a user or SessionID in a time window
@@ -16,6 +17,7 @@ Debug / forensics (read-only on the raw logs, see debug_tools.py):
     logfiles      Raw log inventory with expected deletion date
 
 Usage:
+    zpa-siem-ctl help [COMMAND [SUBCOMMAND]]
     zpa-siem-ctl health [--days N]
     zpa-siem-ctl regen YYYY-MM-DD
     zpa-siem-ctl regen --all [--force]
@@ -31,6 +33,7 @@ Usage:
     zpa-siem-ctl sites import FILE | validate FILE [--json] | status [--json]
     zpa-siem-ctl sites lookup IP [--trusted NAME] | quality [--category C] [--json]
     zpa-siem-ctl sites history | rollback VERSION | test-connection
+    zpa-siem-ctl sites options [--enrich on|off] [--share standard|sites] [--reset] [--json]
 """
 
 import argparse
@@ -41,6 +44,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 from datetime import datetime, timedelta
 
 from config import Config
@@ -576,10 +580,87 @@ def cmd_selftest(args, config: Config) -> int:
     return 0
 
 
+# Sections of `zpa-siem-ctl help`; a command missing here lands in "Other".
+_HELP_SECTIONS = [
+    ("Reports and health", ["health", "regen", "reindex", "test-share", "selftest"]),
+    ("Debug and forensics (read-only on the raw logs)",
+     ["rawlog", "explain", "stats", "ingest", "logfiles"]),
+    ("Site enrichment (network catalog)", ["sites"]),
+]
+
+_HELP_FOOTER = """\
+Global options (before the command): --config FILE, --log-dir DIR, --output-dir DIR
+Exit codes: 0 ok, 1 failed (or problems found), 2 usage error; sites: 3 feature disabled.
+
+Other tools:
+  sudo bash install.sh [--configure|--install-cert|--status|--uninstall|--help]
+  sudo /opt/zpa-siem/venv/bin/python3 /opt/zpa-siem/report_generator.py [--date D] [--dry-run] [--no-upload]
+  systemctl status zpa-report.timer zpa-dashboard zpa-sites-fetch.timer
+  tail -f /var/log/zpa-siem/app.log
+"""
+
+
+def _subparsers(parser):
+    """{name: (help, subparser)} of the parser's subcommands, in definition order."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            helps = {a.dest: a.help or "" for a in action._choices_actions}
+            return {name: (helps.get(name, ""), p) for name, p in action.choices.items()}
+    return {}
+
+
+def _usage_lines(p) -> list:
+    usage = " ".join(p.format_usage().split())[len("usage: "):].replace(" [-h]", "")
+    return textwrap.wrap(usage, width=96, initial_indent="  ", subsequent_indent="      ")
+
+
+def cmd_help(args, parser) -> int:
+    """`help`: every command with its usage; `help CMD [SUB]`: full argparse help."""
+    path = list(args.topic or [])
+    target = parser
+    for name in path:
+        subs = _subparsers(target)
+        if name not in subs:
+            print(f"Unknown command: {' '.join(path)}. Run `zpa-siem-ctl help` for the list.",
+                  file=sys.stderr)
+            return 2
+        target = subs[name][1]
+    if path:
+        target.print_help()
+        return 0
+
+    commands = {n: v for n, v in _subparsers(parser).items() if n != "help"}
+    print("ZPA Status Mini-SIEM management tool (zpa-siem-ctl)\n")
+    listed = set()
+    sections = _HELP_SECTIONS + [("Other", [n for n in commands
+                                            if n not in {c for _, cs in _HELP_SECTIONS for c in cs}])]
+    for title, names in sections:
+        names = [n for n in names if n in commands]
+        if not names:
+            continue
+        print(f"{title}:")
+        for name in names:
+            listed.add(name)
+            help_text, p = commands[name]
+            subs = _subparsers(p)
+            if subs:
+                for sub_name, (sub_help, sp) in subs.items():
+                    print("\n".join(_usage_lines(sp)))
+                    print(f"        {sub_help}")
+            else:
+                print("\n".join(_usage_lines(p)))
+                print(f"        {help_text}")
+        print()
+    print("Details of one command: zpa-siem-ctl help COMMAND (e.g. help regen, help sites fetch)\n")
+    print(_HELP_FOOTER, end="")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="zpa-siem-ctl",
         description="ZPA Status Mini-SIEM management tool",
+        epilog="Run `zpa-siem-ctl help` for every command with its options.",
     )
     parser.add_argument("--config", default=None, help="Path to config.ini")
     parser.add_argument("--log-dir", default=None, help="Override log directory")
@@ -589,7 +670,7 @@ def main():
 
     # health
     health_p = sub.add_parser("health", help="Check for missing reports")
-    health_p.add_argument("--days", type=int, default=None,
+    health_p.add_argument("--days", type=int, default=None, metavar="N",
                           help="Only check the last N days (default: all)")
 
     # regen
@@ -602,7 +683,7 @@ def main():
 
     # test-share
     test_p = sub.add_parser("test-share", help="Upload a file to the configured share to verify connectivity")
-    test_p.add_argument("--file", default=None,
+    test_p.add_argument("--file", default=None, metavar="PATH",
                         help="Specific file to upload (default: newest report in output_dir, or auto-generated test file)")
 
     # reindex
@@ -618,7 +699,7 @@ def main():
         "selftest",
         help="Production smoke test: config, log writability, log source, dry-run report, share connectivity",
     )
-    selftest_p.add_argument("--date", default=None,
+    selftest_p.add_argument("--date", default=None, metavar="YYYY-MM-DD",
                             help="Date to dry-run (default: yesterday)")
     selftest_p.add_argument("--skip-share", action="store_true",
                             help="Skip the share connectivity check even if enabled")
@@ -631,12 +712,12 @@ def main():
         help="Raw ZPA records of a user/SessionID in a time window (local time)",
     )
     rawlog_p.add_argument("--user", default=None, help="Username (case-insensitive exact match)")
-    rawlog_p.add_argument("--session-id", action="append", default=None,
+    rawlog_p.add_argument("--session-id", action="append", default=None, metavar="SID",
                           help="Restrict to a SessionID (repeatable)")
     rawlog_p.add_argument("--date", default=None, help="Whole local day YYYY-MM-DD")
-    rawlog_p.add_argument("--from", dest="time_from", default=None,
+    rawlog_p.add_argument("--from", dest="time_from", default=None, metavar="TIME",
                           help="Window start, local time: 'YYYY-MM-DD HH:MM[:SS]'")
-    rawlog_p.add_argument("--to", dest="time_to", default=None,
+    rawlog_p.add_argument("--to", dest="time_to", default=None, metavar="TIME",
                           help="Window end, local time (default: end of the --from day)")
     rawlog_p.add_argument("--all-clients", action="store_true",
                           help="Also show non-zapp client types (excluded from the report)")
@@ -644,7 +725,7 @@ def main():
                           help="List every record under each SessionID")
     rawlog_p.add_argument("--raw", action="store_true",
                           help="Print the original syslog lines instead of the table")
-    rawlog_p.add_argument("--out", default=None, help="Write the original syslog lines to FILE")
+    rawlog_p.add_argument("--out", default=None, metavar="FILE", help="Write the original syslog lines to FILE")
     rawlog_p.add_argument("--preserve", default=None, metavar="DIR",
                           help="Copy the source log files to DIR and append SHA256SUMS")
 
@@ -663,28 +744,35 @@ def main():
     # stats
     stats_p = sub.add_parser("stats", help="Per-day volumes, hourly histogram and gaps")
     stats_p.add_argument("--date", required=True, help="Date YYYY-MM-DD")
-    stats_p.add_argument("--top", type=int, default=10, help="Top N users by SessionIDs (default 10)")
+    stats_p.add_argument("--top", type=int, default=10, metavar="N", help="Top N users by SessionIDs (default 10)")
 
     # ingest
     ingest_p = sub.add_parser("ingest", help="Live syslog reception check")
-    ingest_p.add_argument("--max-age", type=int, default=15,
+    ingest_p.add_argument("--max-age", type=int, default=15, metavar="MIN",
                           help="Max age in minutes of the last ZPA record (default 15)")
-    ingest_p.add_argument("--sample", type=int, default=5,
+    ingest_p.add_argument("--sample", type=int, default=5, metavar="SEC",
                           help="Seconds to watch the active log grow (0 = skip, default 5)")
 
     # logfiles
     logfiles_p = sub.add_parser("logfiles", help="Raw log inventory with expected deletion date")
-    logfiles_p.add_argument("--warn-days", type=int, default=5,
+    logfiles_p.add_argument("--warn-days", type=int, default=5, metavar="N",
                             help="Warn when a file is deleted within N days (default 5)")
 
     # sites (network catalog for site enrichment)
     import site_cli
     site_cli.add_parser(sub)
 
+    # help
+    help_p = sub.add_parser("help", help="Every command with its options")
+    help_p.add_argument("topic", nargs="*", metavar="COMMAND",
+                        help="Show the full help of one command (e.g. regen, sites fetch)")
+
     args = parser.parse_args()
     if not args.command:
         parser.print_help()
         return 1
+    if args.command == "help":
+        return cmd_help(args, parser)
 
     config = Config(args.config)
     setup_logging(config.app_log_dir, config.app_log_file)

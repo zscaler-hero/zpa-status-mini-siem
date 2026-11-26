@@ -49,6 +49,22 @@ error()   { echo -e "  ${RED}✗${NC} $1" >&2; }
 
 # ---------- checks ----------
 
+if [[ "${1:-}" = "--help" || "${1:-}" = "-h" ]]; then
+    cat <<'USAGE'
+Usage: sudo bash install.sh [OPTION]
+
+  (no option)      Install or upgrade (interactive, safe to run again)
+  --configure      Change the configuration only (same prompts, current values as defaults)
+  --install-cert   Replace the dashboard HTTPS certificate with a CA-issued one
+  --status         Services, site catalog, configuration (passwords hidden), app log tail
+  --uninstall      Remove services, application, config and reports (asks to confirm; can keep the site catalog)
+  --help, -h       This help
+
+After installing, `zpa-siem-ctl help` lists every management command.
+USAGE
+    exit 0
+fi
+
 if [[ $EUID -ne 0 ]]; then
     error "This script must be run as root."
     echo "  Usage: sudo bash install.sh"
@@ -333,10 +349,10 @@ case "${1:-}" in
         fi
         if [ -f "$CONFIG_FILE" ]; then
             info "Configuration ($CONFIG_FILE):"
-            python3 -c "
-import configparser
+            INI_FILE="$CONFIG_FILE" python3 -c "
+import configparser, os
 c = configparser.RawConfigParser()
-c.read('$CONFIG_FILE')
+c.read(os.environ['INI_FILE'])
 for section in c.sections():
     print(f'  [{section}]')
     for key, val in c.items(section):
@@ -442,7 +458,7 @@ for section in c.sections():
         ;;
     *)
         error "Unknown option: $1"
-        echo "  Usage: sudo bash install.sh [--configure|--install-cert|--status|--uninstall]"
+        echo "  Usage: sudo bash install.sh [--configure|--install-cert|--status|--uninstall|--help]"
         exit 1
         ;;
 esac

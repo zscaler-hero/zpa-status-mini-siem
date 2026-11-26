@@ -44,7 +44,8 @@ def add_parser(sub) -> None:
     lk.add_argument("--trusted", default=None, metavar="NAME",
                     help="Trusted Network value of the row (default: gate assumed satisfied)")
     q = s.add_parser("quality", help="Data quality report of the current catalog")
-    q.add_argument("--category", default=None)
+    q.add_argument("--category", default=None, metavar="C",
+                   help="Only this category (see the summary for the names)")
     q.add_argument("--json", action="store_true")
     s.add_parser("history", help="Archived catalog versions")
     rb = s.add_parser("rollback", help="Make an archived version current again")
@@ -58,7 +59,7 @@ def add_parser(sub) -> None:
                    help="Report variant the share upload sends")
     o.add_argument("--reset", action="store_true",
                    help="Forget the changes: config.ini values apply again")
-    o.add_argument("--json", action="store_true")
+    o.add_argument("--json", action="store_true", help="Machine-readable output")
 
 
 def run(args, config) -> int:

@@ -47,3 +47,20 @@ If `tests/fixtures/sample_small.log` is missing, the equivalence tests will
 fail at the subprocess call. The legacy-vs-streaming tests
 (`test_session_acc_uses_slots`, `test_report_columns_unchanged`) run without
 fixtures.
+
+## Site enrichment tests
+
+They need no fixture: catalogs and syslog lines are built in code
+(`tests/conftest.py`: `make_catalog_csv`, `site_row`, `session_lines`,
+`write_config` with the neutral default column names) plus the synthetic
+`samples/network-sites.example.csv`. The real customer catalog is never used
+by the suite.
+
+| File | Covers |
+|------|--------|
+| `test_site_catalog.py` | Parsing by header name, corrections and discards, longest-prefix lookup, Trusted Network gate |
+| `test_site_enrichment.py` | Report run as a subprocess: standard files unchanged, `.sites` variant and its headers, off/switched-off output, formula neutralization |
+| `test_site_options.py` | Enrichment switch and share variant (`options.json`, fallbacks, upload of the chosen file) |
+| `test_site_fetch.py` | SFTP fetch with fake `sftp`/`ssh-keyscan`: host keys, error classes, size cap, accept/reject, archive, rollback |
+| `test_ctl_sites.py` | `zpa-siem-ctl sites ...`, `help`, health/reindex/selftest parts |
+| `test_dashboard_sites.py` | Sites page and report options, both downloads, report filter, search by site |

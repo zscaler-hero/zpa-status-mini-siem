@@ -32,7 +32,11 @@ Organizations using Zscaler Private Access need visibility into user session act
 [Web Dashboard] <--HTTPS--> [Flask app] --> reads JSON reports
 
 Optional site enrichment:
-[customer SFTP] --(daily timer, sftp)--> /opt/zpa-siem/sites/current.csv --> Site columns in the report
+[customer SFTP] --(daily timer, sftp)--> /opt/zpa-siem/sites/current.csv
+   (or `zpa-siem-ctl sites import FILE`)          |
+                                                  v
+                     report run --> standard report (unchanged) + <report>.sites.xlsx/.csv
+                                    share gets the standard one or the .sites one (dashboard switch)
 ```
 
 ### Components
@@ -48,7 +52,8 @@ Optional site enrichment:
 | **debug_tools.py** | Read-only raw log helpers behind the CLI debug commands |
 | **log_trace.py** | Rebuilds a user's day from the raw logs and maps every record to its report row (dashboard "Log trace" drawer) |
 | **site_catalog.py** | Optional site enrichment: parses the customer network catalog by header name, corrects or discards broken networks (data-quality report), longest-prefix lookup |
-| **site_enrichment.py** | Adds the Site columns to the consolidated report rows |
+| **site_enrichment.py** | Adds the Site columns to the consolidated report rows; header labels of the `.sites` report variant |
+| **site_options.py** | Runtime switch of the site enrichment (on/off, report sent to the share), set from the dashboard or the CLI |
 | **site_fetch.py** / **site_cli.py** | Daily SFTP fetch with validation before replacement, history and rollback; `zpa-siem-ctl sites ...` commands |
 | **install.sh** | Interactive installer for RHEL 9/10 |
 
@@ -71,6 +76,9 @@ The installer will prompt for:
 - Dashboard credentials (password: at least 12 characters, at least 3 of lowercase, uppercase, digits, symbols)
 - File share settings (optional)
 - HTTPS certificate: a CA-issued one (recommended) or a self-signed one
+- Site enrichment (optional): SFTP source of the network catalog (or `none`
+  for manual import only), host key, column mapping (proposed from
+  `sites-profile.ini` when it is shipped in the zip)
 
 ### Manage
 
@@ -79,7 +87,20 @@ sudo bash install.sh --status      # Show service status and config
 sudo bash install.sh --configure   # Change settings without reinstalling
 sudo bash install.sh --install-cert  # Replace the HTTPS certificate with a CA-issued one
 sudo bash install.sh --uninstall   # Remove the installation
+bash install.sh --help             # Options of the installer (no root needed)
 ```
+
+### All commands at a glance
+
+```bash
+zpa-siem-ctl help                  # every command with its options, grouped
+zpa-siem-ctl help regen            # full help of one command
+zpa-siem-ctl help sites options    # ... or of a sites subcommand
+```
+
+`help` reads the same definitions the commands use, so it is never out of
+date. It also lists the other entry points (installer, report generator,
+systemd units, application log).
 
 ### Health check and report management
 
@@ -388,7 +409,7 @@ See `config/config.ini.example` for all options with documentation.
 | `reports` | output_dir (default `/opt/zpa-siem/reports`), schedule, retention_days, filename_pattern |
 | `dashboard` | enabled, port, username, password_hash, session_timeout, enable_on_demand, on_demand_cutoff |
 | `share` | enabled, method (smb/scp), credentials |
-| `sites` | enabled, SFTP source and host key, column mapping, acceptance thresholds (see [Site enrichment](#-site-enrichment)) |
+| `sites` | enabled, SFTP source and host key, column mapping, acceptance thresholds, initial report options `report_enrichment` / `share_report` (see [Site enrichment](#-site-enrichment)) |
 
 ### Version Filter
 
@@ -418,6 +439,10 @@ Two authentication modes:
   will install `sshpass` (from EPEL on RHEL) and use it to inject the password
   securely via the `SSHPASS` environment variable. The first connection
   auto-trusts the remote host key (`StrictHostKeyChecking=accept-new`).
+
+With [site enrichment](#-site-enrichment) on, the share receives the standard
+report or the `.sites` one, as chosen on the dashboard Sites page
+(`share_report`); `test-share` picks the newest file of that same version.
 
 Use `zpa-siem-ctl test-share` after configuring to validate the upload before
 relying on the daily timer. The `regen` subcommand never uploads — keep using
@@ -568,6 +593,11 @@ sudo zpa-siem-ctl sites quality [--category C]   # data-quality report (fix thes
 sudo zpa-siem-ctl sites fetch [--dry-run] [--no-retry]
 sudo zpa-siem-ctl sites history                  # archived versions
 sudo zpa-siem-ctl sites rollback 20261118        # re-validate an archived version and make it current
+sudo zpa-siem-ctl sites import FILE              # load a local file (same validation as the fetch)
+sudo zpa-siem-ctl sites validate FILE [--json]   # check a file, change nothing
+sudo zpa-siem-ctl sites lookup IP [--trusted N]  # which site and network an IP resolves to
+sudo zpa-siem-ctl sites test-connection          # SFTP login and remote file, no download
+sudo zpa-siem-ctl sites options [--enrich on|off] [--share standard|sites] [--reset]
 ```
 
 Exit codes: 0 ok, 1 failed or rejected, 2 usage error, 3 feature disabled.
@@ -1025,6 +1055,11 @@ bash build-dist.sh
 
 This creates a self-contained zip that can be installed on air-gapped servers with no internet access. The build script downloads all Python wheels for RHEL x86_64 (Python 3.9+).
 
+The zip contains `src/`, `config/`, `install.sh`, `requirements.txt`, this
+README and `samples/network-sites.example.csv` (synthetic). When a
+`sites-profile.ini` exists in the repository folder (customer column mapping,
+never committed) it is added too, and the installer proposes its values.
+
 ## 🔧 Troubleshooting
 
 | Issue | Check | Solution |
@@ -1051,6 +1086,10 @@ This creates a self-contained zip that can be installed on air-gapped servers wi
 | Fetch fails with `auth_failed` | Same | Wrong password, or the public key is not authorized on the SFTP server |
 | Fetch fails with `remote_permission` / `remote_not_found` | Same | Logged in, but the file is not readable by that user or not at `sftp_remote_path` |
 | A row has the wrong site | `sudo zpa-siem-ctl sites lookup IP --trusted NAME` | Shows the winning network; check `sites quality` for the catalog entry |
+| No "Excel + sites" download for a day | `sudo zpa-siem-ctl sites options` | Enrichment is off, or the day was generated before it was switched on: switch it on, then `zpa-siem-ctl regen DAY` |
+| The share still gets the standard report | Dashboard **Sites** page, Report options | `share_report` is `standard` (the default), or enrichment is off; the change applies from the next nightly run |
+| Report options ignored after editing config.ini | `sudo zpa-siem-ctl sites options` | A choice made on the dashboard (stored in `options.json`) wins over config.ini; `sites options --reset` restores the config.ini values |
+| Not sure which command | `zpa-siem-ctl help` | Every command with its options |
 
 ### Debug a report manually
 

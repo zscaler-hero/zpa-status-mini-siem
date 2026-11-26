@@ -89,3 +89,28 @@ def test_health_flags_catalog_unusable_after_mapping_change(tmp_path):
         f.write(text.replace("[sites]\n", "[sites]\ncol_site_name = no_such_column\n"))
     r = _ctl(cfg, "health")
     assert r.returncode == 1 and "UNUSABLE" in r.stdout
+
+
+def test_help_lists_every_command(tmp_path):
+    cfg = _cfg(tmp_path)
+    r = _ctl(cfg, "help")
+    assert r.returncode == 0
+    for cmd in ("health", "regen", "reindex", "test-share", "selftest", "rawlog", "explain",
+                "stats", "ingest", "logfiles", "sites fetch", "sites import", "sites options",
+                "sites rollback", "install.sh"):
+        assert f"{cmd}" in r.stdout, cmd
+    r = _ctl(cfg, "help", "sites", "options")
+    assert r.returncode == 0 and "--enrich" in r.stdout
+    assert _ctl(cfg, "help", "nope").returncode == 2
+
+
+def test_options_command_and_status(tmp_path):
+    cfg = _cfg(tmp_path)
+    r = _ctl(cfg, "sites", "options", "--enrich", "off")
+    assert r.returncode == 0 and "Enrichment:  off" in r.stdout
+    r = _ctl(cfg, "sites", "options", "--share", "everything")
+    assert r.returncode == 2
+    st = json.loads(_ctl(cfg, "sites", "status", "--json").stdout)
+    assert st["options"]["enrich"] is False
+    r = _ctl(cfg, "sites", "options", "--reset")
+    assert "config.ini defaults" in r.stdout
