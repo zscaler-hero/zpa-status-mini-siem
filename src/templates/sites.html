@@ -39,7 +39,7 @@
         next to them, the "+ sites" files with the site columns.{% else %}Reports are written
         with the standard columns only; the catalog keeps updating.{% endif %}
     </p>
-    <form method="POST" action="{{ url_for('sites_options') }}" class="inline-form">
+    <form method="POST" action="{{ url_for('sites_options') }}" class="inline-form" style="margin-top: 0.6rem;">
         <input type="hidden" name="enrich" value="{{ 'off' if options.enrich else 'on' }}">
         <button type="submit" class="btn">{{ "Turn enrichment off" if options.enrich else "Turn enrichment on" }}</button>
     </form>

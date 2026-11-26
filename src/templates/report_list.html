@@ -7,7 +7,7 @@
 <div class="card banner-warn">{{ sites_banner }} <a href="/sites">Site catalog</a></div>
 {% endif %}
 {% if sites_options %}
-<p class="muted small">Site enrichment: <strong>{{ "on" if sites_options.enrich else "off" }}</strong>{% if sites_options.enrich %}
+<p class="muted" style="font-size: 0.8rem; margin-bottom: 0.8rem;">Site enrichment: <strong>{{ "on" if sites_options.enrich else "off" }}</strong>{% if sites_options.enrich %}
 (the "+ sites" files are generated next to the standard ones; the share receives the
 <strong>{{ "report with sites" if sites_options.share_report == "sites" else "standard report" }}</strong>){% endif %}.
 <a href="/sites#report-options">Change</a></p>

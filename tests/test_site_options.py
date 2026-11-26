@@ -104,3 +104,21 @@ def test_cli_options(cfg, capsys):
     ok, lines = site_cli.health_lines(cfg)
     assert any("Enrichment:  off" in line for line in lines)
     assert any("Share sends: standard" in line for line in lines)
+
+
+def test_generator_defaults_come_from_given_config(tmp_path, monkeypatch):
+    """--config FILE supplies timezone and output_dir (not the default config.ini)."""
+    cfg_path = write_config(tmp_path / "config.ini", tmp_path / "sites", enabled="false")
+    out = tmp_path / "from-config"
+    with open(cfg_path, "a") as f:
+        f.write(f"\n[reports]\noutput_dir = {out}\n")
+    with open(cfg_path) as f:
+        assert "timezone = Europe/Rome" in f.read()
+    log = tmp_path / "zpa.log"
+    log.write_text("\n".join(session_lines("u1@example.test", "S1", "10.1.1.5", [])) + "\n")
+    monkeypatch.setattr(sys, "argv", ["report_generator.py", "--config", cfg_path,
+                                      "--log-file", str(log), "--date", "2026-11-10",
+                                      "--no-upload"])
+    report_generator.main()
+    with open(out / "zpa-report-2026-11-10.json") as f:
+        assert json.load(f)["timezone"] == "Europe/Rome"

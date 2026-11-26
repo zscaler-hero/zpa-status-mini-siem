@@ -378,15 +378,16 @@ def find_log_sources(log_dir: str, report_date: str = None) -> tuple[list[str], 
 
 
 def main():
-    config = Config()
-
     parser = argparse.ArgumentParser(description="ZPA Status Mini-SIEM Report Generator")
     parser.add_argument("--log-file", help="Path to a specific log file to process")
-    parser.add_argument("--log-dir", default=config.log_dir, help="Directory containing log files")
+    parser.add_argument("--log-dir", default=None,
+                        help="Directory containing log files (default: [syslog] log_dir)")
     parser.add_argument("--date", default=None, help="Report date YYYY-MM-DD (default: yesterday)")
-    parser.add_argument("--output-dir", default=config.output_dir, help="Directory for output reports")
+    parser.add_argument("--output-dir", default=None,
+                        help="Directory for output reports (default: [reports] output_dir)")
     parser.add_argument("--output-file", help="Specific output file path (overrides --output-dir)")
-    parser.add_argument("--timezone", default=config.timezone_name, help="Timezone for report timestamps")
+    parser.add_argument("--timezone", default=None,
+                        help="Timezone for report timestamps (default: [general] timezone)")
     parser.add_argument("--config", default=None, help="Path to config.ini file")
     parser.add_argument("--no-upload", action="store_true",
                         help="Skip share upload even if enabled in config (used by regen)")
@@ -395,9 +396,12 @@ def main():
                              "For production smoke tests.")
     args = parser.parse_args()
 
-    # Reload config if custom path specified
-    if args.config:
-        config = Config(args.config)
+    # Defaults come from the config actually in use (--config or the default
+    # path), never from the default file when --config points elsewhere.
+    config = Config(args.config) if args.config else Config()
+    args.log_dir = args.log_dir or config.log_dir
+    args.output_dir = args.output_dir or config.output_dir
+    args.timezone = args.timezone or config.timezone_name
 
     setup_logging(config.app_log_dir, config.app_log_file)
 

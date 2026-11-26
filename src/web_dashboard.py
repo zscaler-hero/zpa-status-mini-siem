@@ -397,7 +397,7 @@ def sites_options():
     log.info("event=sites_options_changed by=dashboard client=%s enrich=%s share_report=%s",
              request.remote_addr, new["enrich"], new["share_report"])
     flash("Saved. It applies from the next report run (nightly, regen or "
-          "\"Generate today's report now\").")
+          "\"Generate today's report now\").", "success")
     return redirect(url_for("sites"))
 
 
@@ -491,7 +491,7 @@ def generate_today():
             data = _load_json_report(today)
             session_count = len(data.get("sessions", [])) if data else 0
             if session_count:
-                flash(f"Today's report regenerated ({session_count} sessions).")
+                flash(f"Today's report regenerated ({session_count} sessions).", "success")
             else:
                 flash(
                     "No user sessions recorded for today yet. The report is empty; "
