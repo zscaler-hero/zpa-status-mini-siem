@@ -999,10 +999,10 @@ if [ "$CONFIGURE_ONLY" = false ]; then
     fi
 
     # Copy application files
-    for pyfile in report_generator.py session_parser.py config.py share_upload.py web_dashboard.py zpa_siem_ctl.py app_logger.py debug_tools.py log_trace.py site_catalog.py site_enrichment.py site_fetch.py site_cli.py; do
-        if [ -f "$SCRIPT_DIR/src/$pyfile" ]; then
-            cp "$SCRIPT_DIR/src/$pyfile" "$INSTALL_DIR/$pyfile"
-        fi
+    # Every module in src/: a fixed list once left a new module behind
+    # (site_options.py), so the installed tools failed on import.
+    for pyfile in "$SCRIPT_DIR"/src/*.py; do
+        cp "$pyfile" "$INSTALL_DIR/$(basename "$pyfile")"
     done
 
     # Copy templates directory (remove old first to avoid nested copy)
