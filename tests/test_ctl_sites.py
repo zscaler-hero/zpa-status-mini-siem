@@ -39,9 +39,9 @@ def test_import_status_lookup_quality(tmp_path):
     assert r.returncode == 0 and "accepted" in r.stdout
     st = json.loads(_ctl(cfg, "sites", "status", "--json").stdout)
     assert st["state"] == "ok" and st["current"]["counts"]["sites"] == 25
-    r = _ctl(cfg, "sites", "lookup", "172.22.101.20", "--trusted", "Rete")
+    r = _ctl(cfg, "sites", "lookup", "172.22.101.57", "--trusted", "Rete")
     assert r.returncode == 0 and "AG. DI BORGOLAGO 10" in r.stdout
-    assert _ctl(cfg, "sites", "lookup", "172.22.101.20", "--trusted", "").returncode == 1
+    assert _ctl(cfg, "sites", "lookup", "172.22.101.57", "--trusted", "").returncode == 1
     q = json.loads(_ctl(cfg, "sites", "quality", "--json").stdout)
     assert any(e["category"] == "ambiguous_network" for e in q["quality"])
     assert "<- current" in _ctl(cfg, "sites", "history").stdout

@@ -56,8 +56,7 @@ Thumbs.db
 *.swp
 *.swo
 
-# Internal docs
-cags_study/
+# Internal docs (local customer material is excluded via .git/info/exclude)
 specs/
 
 # Claude Code / Spec Kit (local tooling)

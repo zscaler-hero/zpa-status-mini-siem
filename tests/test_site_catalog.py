@@ -51,7 +51,7 @@ def test_sample_parses_with_every_quirk(cfg):
 def test_sample_lookups(cfg):
     with open(SAMPLE_CATALOG, "rb") as f:
         catalog = sc.parse_catalog(f.read(), cfg)
-    r = sc.resolve_ip(catalog, "172.22.101.20")
+    r = sc.resolve_ip(catalog, "172.22.101.57")
     assert (r.outcome, r.site, r.site_type, r.city) == (
         "matched", "AG. DI BORGOLAGO 10", "Filiale", "BORGOLAGO")
     # Both rows of the merged site contribute networks (LAN and WiFi).
