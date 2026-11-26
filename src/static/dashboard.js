@@ -15,36 +15,6 @@
         });
     }
 
-    // Report page: filter rows by site (whole name, main or other sites) and
-    // by match outcome. Rows carry data-sites (JSON list) and data-match.
-    var siteSel = document.getElementById("site-filter-name");
-    var matchSel = document.getElementById("site-filter-match");
-    var reportTable = document.getElementById("report-table");
-    if (siteSel && matchSel && reportTable) {
-        var rows = Array.prototype.slice.call(reportTable.tBodies[0].rows);
-        var siteSets = rows.map(function (r) {
-            try { return JSON.parse(r.getAttribute("data-sites") || "[]"); } catch (e) { return []; }
-        });
-        var countEl = document.getElementById("site-filter-count");
-        var pending = false;
-        var apply = function () {
-            pending = false;
-            var site = siteSel.value, match = matchSel.value, shown = 0;
-            rows.forEach(function (r, i) {
-                var ok = (!site || siteSets[i].indexOf(site) !== -1) &&
-                         (!match || r.getAttribute("data-match") === match);
-                r.hidden = !ok;
-                if (ok) shown++;
-            });
-            if (countEl) countEl.textContent = (site || match) ? shown + " of " + rows.length + " rows" : "";
-        };
-        var schedule = function () {
-            if (!pending) { pending = true; window.requestAnimationFrame(apply); }
-        };
-        siteSel.addEventListener("change", schedule);
-        matchSel.addEventListener("change", schedule);
-    }
-
     // Sites page: filter the data-quality table by category and free text.
     var qCat = document.getElementById("quality-category");
     var qText = document.getElementById("quality-text");

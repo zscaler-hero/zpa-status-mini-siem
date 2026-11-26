@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import errno
 import fcntl
+import gzip
 import json
 import os
 import re
@@ -206,22 +207,55 @@ def _on_demand_block_reason(config) -> str | None:
     return None
 
 
-def _load_json_report(date_str):
-    """Load a JSON report file. Returns dict or None."""
+def _json_report_path(date_str):
+    """Path of the full JSON report of a date, or None."""
     reports_dir = _get_reports_dir()
-    # Find the full JSON report for this date. The *.summary.json sidecar
-    # matches the same name pattern but has no sessions, and listdir order
-    # is arbitrary, so it must be skipped explicitly.
+    # The *.summary.json sidecar matches the same name pattern but has no
+    # sessions, and listdir order is arbitrary, so it is skipped explicitly.
     for filename in sorted(os.listdir(reports_dir)):
         if (filename.endswith(".json") and not filename.endswith(".summary.json")
                 and date_str in filename):
-            path = os.path.join(reports_dir, filename)
-            with open(path) as f:
-                return json.load(f)
+            return os.path.join(reports_dir, filename)
     return None
 
 
+def _load_json_report(date_str):
+    """Load a JSON report file. Returns dict or None."""
+    path = _json_report_path(date_str)
+    if path is None:
+        return None
+    with open(path) as f:
+        return json.load(f)
+
+
+# Gzipped report bodies for /report/<date>/rows, keyed by file identity so a
+# regenerated report is never served stale. A 20,000-row day is ~19 MB of
+# JSON and ~2.3 MB gzipped; a few entries keep memory bounded.
+_ROWS_CACHE_MAX = 4
+_ROWS_CACHE: "dict[tuple, bytes]" = {}
+_ROWS_CACHE_LOCK = threading.Lock()
+
+
+def _gzipped_report(path):
+    st = os.stat(path)
+    key = (path, st.st_mtime_ns, st.st_size)
+    with _ROWS_CACHE_LOCK:
+        body = _ROWS_CACHE.get(key)
+    if body is not None:
+        return body
+    with open(path, "rb") as f:
+        body = gzip.compress(f.read(), compresslevel=6)
+    with _ROWS_CACHE_LOCK:
+        for old in [k for k in _ROWS_CACHE if k[0] == path]:
+            del _ROWS_CACHE[old]
+        while len(_ROWS_CACHE) >= _ROWS_CACHE_MAX:
+            del _ROWS_CACHE[next(iter(_ROWS_CACHE))]
+        _ROWS_CACHE[key] = body
+    return body
+
+
 _DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
+_REPORT_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def _index_reports_dir():
@@ -524,8 +558,10 @@ def generate_today():
 @app.route("/report/<date>")
 @login_required
 def report(date):
-    data = _load_json_report(date)
-    if data is None:
+    # The page is a light shell: the rows come from /report/<date>/rows and
+    # are drawn by static/report_table.js (only the visible ones), so a day of
+    # 20,000 sessions no longer means ~30 MB of HTML and 500,000 table cells.
+    if not _REPORT_DATE_RE.fullmatch(date) or _json_report_path(date) is None:
         flash(f"Report not found for {date}.")
         return redirect(url_for("index"))
 
@@ -535,24 +571,29 @@ def report(date):
     sites_files = {ext for ext in ("xlsx", "csv")
                    if any(f.endswith(f"{SITES_SUFFIX}.{ext}") for f in names)}
 
-    sessions = data.get("sessions", [])
-    has_sites = any("site_match" in s for s in sessions)
-    site_options = sorted({n for s in sessions for n in site_names_of_json_row(s)},
-                          key=str.casefold) if has_sites else []
-    match_options = sorted({s.get("site_match", "") for s in sessions} - {""}) if has_sites else []
     return render_template(
         "report.html",
         date=date,
-        sessions=sessions,
-        has_sites=has_sites,
-        site_options=site_options,
-        match_options=match_options,
-        timezone=data.get("timezone", ""),
-        generated_at=data.get("generated_at", ""),
         has_csv=has_csv,
         sites_files=sites_files,
         site_labels=site_labels(app.config["ZPA_CONFIG"], REPORT_COLUMNS),
     )
+
+
+@app.route("/report/<date>/rows")
+@login_required
+def report_rows(date):
+    """The day's JSON report, gzipped when the browser accepts it."""
+    path = _json_report_path(date) if _REPORT_DATE_RE.fullmatch(date) else None
+    if path is None:
+        abort(404)
+    if "gzip" in request.headers.get("Accept-Encoding", "").lower():
+        resp = app.response_class(_gzipped_report(path), mimetype="application/json")
+        resp.headers["Content-Encoding"] = "gzip"
+    else:
+        resp = send_file(path, mimetype="application/json")
+    resp.headers["Vary"] = "Accept-Encoding"
+    return resp
 
 
 @app.route("/report/<date>/download")

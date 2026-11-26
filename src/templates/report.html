@@ -11,93 +11,47 @@
     </span>
 </div>
 
-<div class="card">
-    <p style="margin-bottom: 0.8rem; color: #666; font-size: 0.85rem;">
-        {{ sessions|length }} sessions | Timezone: {{ timezone }} | Generated: {{ generated_at }}
-    </p>
-    {% if has_sites %}
-    <div class="site-filter" id="site-filter">
-        <label for="site-filter-name">Site</label>
-        <select id="site-filter-name">
-            <option value="">All sites</option>
-            {% for name in site_options %}<option value="{{ name }}">{{ name }}</option>{% endfor %}
-        </select>
-        <label for="site-filter-match">Match</label>
-        <select id="site-filter-match">
-            <option value="">Any</option>
-            {% for m in match_options %}<option value="{{ m }}">{{ m|replace("_", " ") }}</option>{% endfor %}
-        </select>
-        <span class="muted small" id="site-filter-count"></span>
+{# Rows are loaded from /report/<date>/rows and drawn by static/report_table.js:
+   only the rows in view exist in the page, so large days stay fast. #}
+<div class="card" id="report-view"
+     data-date="{{ date }}"
+     data-rows-url="{{ url_for('report_rows', date=date) }}"
+     data-trace="{{ 'on' if trace_enabled else 'off' }}"
+     data-site-labels='{{ site_labels|tojson }}'>
+    <p class="rt-meta" id="rt-meta">Loading the report...</p>
+    <div class="rt-toolbar" id="rt-toolbar" hidden>
+        <input type="search" id="rt-text" placeholder="Filter: user, IP, device, city, site..." aria-label="Filter rows">
+        <span class="rt-site-filter" id="rt-site-filter" hidden>
+            <label for="rt-site">Site</label>
+            <select id="rt-site"><option value="">All sites</option></select>
+            <label for="rt-match">Match</label>
+            <select id="rt-match"><option value="">Any</option></select>
+        </span>
+        <details class="rt-columns" id="rt-columns">
+            <summary class="btn btn-sm">Columns</summary>
+            <div class="rt-columns-panel">
+                <div class="rt-presets" role="group" aria-label="Column templates">
+                    <button type="button" class="btn btn-sm" data-preset="light" title="Who, when, from where">Light</button>
+                    <button type="button" class="btn btn-sm" data-preset="medium" title="The default view">Medium</button>
+                    <button type="button" class="btn btn-sm" data-preset="full" title="Every column of the report">Full</button>
+                    <button type="button" class="btn btn-sm rt-reset" data-preset="reset" title="Back to the default view (Medium)">Reset</button>
+                </div>
+                <div class="rt-column-list" id="rt-column-list"></div>
+                <p class="muted small">Saved in this browser only. Downloads always contain every column.</p>
+            </div>
+        </details>
+        <span class="muted small" id="rt-count" aria-live="polite"></span>
     </div>
-    {% endif %}
-    <div class="overflow-x">
-    <table id="report-table" class="sortable">
-        <thead>
-            <tr>
-                <th>Username</th>
-                <th>Date</th>
-                <th>Start</th>
-                <th>End</th>
-                <th>Duration</th>
-                <th title="Last time the row received data">Last Activity</th>
-                <th title="disconnect, timeout (the broker closed an idle tunnel), attempts, in corso">End Reason</th>
-                <th>Main Public IP</th>
-                <th>Other Public IPs</th>
-                <th>Main Private IP</th>
-                <th>Other Private IPs</th>
-                <th>City</th>
-                <th>Country</th>
-                <th>Device</th>
-                <th>Platform</th>
-                <th>Version</th>
-                <th>Trusted Net</th>
-                {% if has_sites %}<th title="Site of the main private IP (network catalog, longest prefix)">{{ site_labels["Site"] }}</th>
-                <th>Site Type</th>
-                <th>{{ site_labels["Site City"] }}</th>
-                <th>{{ site_labels["Site Region"] }}</th>
-                <th title="matched, ambiguous, no_match, no_private_ip, not_trusted, catalog_unavailable">Site Match</th>
-                <th title="Sites of the other private IPs of a merged row">Other Sites</th>{% endif %}
-                <th>Bytes Rx</th>
-                <th>Bytes Tx</th>
-                {% if trace_enabled %}<th class="th-trace" data-nosort title="Raw ZPA records behind this row">Logs</th>{% endif %}
-            </tr>
-        </thead>
-        <tbody>
-            {% for s in sessions %}
-            <tr{% if s.session_end == "In corso" %} class="active"{% endif %}{% if has_sites %} data-sites='{{ ((s.site_candidates or []) + (s.other_sites or []))|tojson }}' data-match="{{ s.site_match or '' }}"{% endif %}>
-                <td>{% if trace_enabled %}<button type="button" class="trace-user-link" data-trace-user="{{ s.username }}" data-trace-date="{{ date }}" title="Trace the whole day for this user">{{ s.username }}</button>{% else %}{{ s.username }}{% endif %}</td>
-                <td>{{ s.date }}</td>
-                <td>{{ s.session_start }}</td>
-                <td>{{ s.session_end }}</td>
-                <td>{{ s.duration }}</td>
-                <td>{{ s.last_activity or "" }}</td>
-                <td>{{ s.end_reason or "" }}{% if s.stale_tunnel %} <span class="tag-stale" title="Old tunnel kept open until the timeout while a newer row was already active">stale</span>{% endif %}{% if s.attempts %} <span class="tag-muted">{{ s.attempts }} att.</span>{% endif %}</td>
-                <td>{{ s.main_public_ip }}{% if not s.main_public_ip and s.probe_public_ip %}<span class="tag-muted" title="Egress IP from the probe before a Private Service Edge session">{{ s.probe_public_ip }} (probe)</span>{% endif %}</td>
-                <td>{{ s.other_public_ips|join(", ") }}</td>
-                <td>{{ s.main_private_ip }}</td>
-                <td>{{ s.other_private_ips|join(", ") }}</td>
-                <td>{{ s.city }}</td>
-                <td>{{ s.country }}</td>
-                <td>{{ s.device }}</td>
-                <td>{{ s.platform }}</td>
-                <td>{{ s.client_version }}</td>
-                <td>{{ s.trusted_network }}</td>
-                {% if has_sites %}<td>{{ s.site or "" }}</td>
-                <td>{{ s.site_type or "" }}</td>
-                <td>{{ s.site_city or "" }}</td>
-                <td>{{ s.site_region or "" }}</td>
-                <td>{% if s.site_match %}<span class="tag-site tag-site-{{ s.site_match }}">{{ s.site_match|replace("_", " ") }}</span>{% endif %}</td>
-                <td>{{ (s.other_sites or [])|join(", ") }}</td>{% endif %}
-                <td>{{ s.bytes_rx }}</td>
-                <td>{{ s.bytes_tx }}</td>
-                {% if trace_enabled %}<td><button type="button" class="btn btn-sm trace-btn" data-trace-user="{{ s.username }}" data-trace-date="{{ date }}" data-trace-sids="{{ (s.session_ids or [])|join(',') }}" title="Show the raw records behind this row">Trace</button></td>{% endif %}
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+    <div class="rt-scroll" id="rt-scroll" tabindex="0" aria-label="Report rows">
+        <table class="rt-table" id="rt-table">
+            <colgroup id="rt-cols"></colgroup>
+            <thead><tr id="rt-head"></tr></thead>
+            <tbody id="rt-body"></tbody>
+        </table>
     </div>
+    <noscript><p class="empty">The table needs JavaScript. The Excel and CSV downloads above contain the whole report.</p></noscript>
 </div>
 {% if trace_enabled %}{% include "_trace_drawer.html" %}{% endif %}
 {% endblock %}
-{% block head %}{% if trace_enabled %}<link rel="stylesheet" href="{{ url_for('static', filename='trace.css') }}">{% endif %}{% endblock %}
-{% block scripts %}{% if trace_enabled %}<script src="{{ url_for('static', filename='trace.js') }}"></script>{% endif %}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='report_table.css') }}">{% if trace_enabled %}<link rel="stylesheet" href="{{ url_for('static', filename='trace.css') }}">{% endif %}{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='report_table.js') }}"></script>{% if trace_enabled %}<script src="{{ url_for('static', filename='trace.js') }}"></script>{% endif %}{% endblock %}

@@ -134,9 +134,13 @@ def test_report_page_has_trace_entry_points(client, monkeypatch, tmp_path):
     # The sidecar sorts before the full report: it must not be picked up
     (tmp_path / "zpa-report-2026-10-16.a.summary.json").write_text('{"usernames": []}')
     html = _get(client, "/report/2026-10-16").get_data(as_text=True)
-    assert 'data-trace-sids="sidA,sidB"' in html
+    assert 'data-trace="on"' in html and "report_table.js" in html
     assert 'id="trace-drawer"' in html and "trace.js" in html
     assert "onclick=" not in html and "<script>" not in html  # CSP: no inline JS
+    # The rows (with the SessionIDs the Trace buttons use) come from the full
+    # report, not from the sidecar that sorts first.
+    rows = _get(client, "/report/2026-10-16/rows").get_json()
+    assert rows["sessions"][0]["session_ids"] == ["sidA", "sidB"]
 
 
 def test_report_page_without_trace(client, monkeypatch, tmp_path):
@@ -144,7 +148,7 @@ def test_report_page_without_trace(client, monkeypatch, tmp_path):
     cfg = client.application.config["ZPA_CONFIG"]
     monkeypatch.setattr(type(cfg), "dashboard_enable_log_trace", property(lambda self: False))
     html = _get(client, "/report/2026-10-16").get_data(as_text=True)
-    assert "data-trace-user" not in html and "trace-drawer" not in html
+    assert 'data-trace="off"' in html and "trace-drawer" not in html
 
 
 def test_search_page_has_trace_entry_points(client, monkeypatch, tmp_path):

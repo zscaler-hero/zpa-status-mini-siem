@@ -1,6 +1,7 @@
 """Dashboard: /sites page, index banner, report site filter, search by site."""
 
 import json
+import os
 
 import pytest
 
@@ -80,14 +81,49 @@ def test_sites_page_404_when_disabled(app_env):
     assert 'href="/sites"' not in html and 'name="by"' not in html
 
 
-def test_report_filter_markup(app_env):
+def test_report_page_shell_and_rows(app_env):
+    """The page is a shell; the rows (site fields included) come as JSON."""
     client, _ = app_env
     code, html = _get(client, f"/report/{DATE}")
     assert code == 200
-    assert 'id="site-filter-name"' in html
-    assert '<option value="FILIALE B">FILIALE B</option>' in html
-    assert "data-sites='[\"SEDE A\", \"FILIALE B\"]'" in html
-    assert 'data-match="ambiguous"' in html
+    assert 'id="rt-site"' in html and f'data-rows-url="/report/{DATE}/rows"' in html
+    assert "alice@x" not in html            # no rows rendered server-side
+    r = client.get(f"/report/{DATE}/rows", base_url="https://localhost")
+    assert r.status_code == 200 and r.mimetype == "application/json"
+    rows = r.get_json()["sessions"]
+    assert [s["site_match"] for s in rows] == ["matched", "no_match", "ambiguous"]
+    assert rows[0]["other_sites"] == ["FILIALE B"]
+
+
+def test_report_rows_gzip_and_cache(app_env, tmp_path):
+    import gzip
+    client, _ = app_env
+    url = f"/report/{DATE}/rows"
+    r = client.get(url, base_url="https://localhost", headers={"Accept-Encoding": "gzip, br"})
+    assert r.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in r.headers["Vary"]
+    assert json.loads(gzip.decompress(r.data))["sessions"][0]["username"] == "alice@x"
+    assert r.headers["Cache-Control"] == "no-store"        # security headers still apply
+    # A regenerated report replaces the cached body.
+    path = tmp_path / "reports" / f"zpa-report-{DATE}.json"
+    path.write_text(json.dumps({"report_date": DATE, "sessions": [{"username": "new@x"}]}))
+    os.utime(path, ns=(1, 2))
+    r = client.get(url, base_url="https://localhost", headers={"Accept-Encoding": "gzip"})
+    assert json.loads(gzip.decompress(r.data))["sessions"][0]["username"] == "new@x"
+
+
+@pytest.mark.parametrize("url", ["/report/2026-11-99/rows", "/report/../rows", "/report/2026-11-10x/rows",
+                                 "/report/summary/rows"])
+def test_report_rows_unknown_date(app_env, url):
+    client, _ = app_env
+    assert client.get(url, base_url="https://localhost").status_code == 404
+
+
+def test_report_rows_need_login(app_env):
+    client, _ = app_env
+    with client.session_transaction() as s:
+        s.clear()
+    r = client.get(f"/report/{DATE}/rows", base_url="https://localhost")
+    assert r.status_code == 302 and "/login" in r.headers["Location"]
 
 
 def test_search_by_site(app_env, monkeypatch):
@@ -159,4 +195,4 @@ def test_report_headers_use_catalog_names(app_env):
     client, cfg = app_env
     cfg._parser.set("sites", "col_site_name", "u_denominazione")
     _, html = _get(client, f"/report/{DATE}")
-    assert ">u_denominazione</th>" in html and ">Site City</th>" in html
+    assert '"Site": "u_denominazione"' in html and '"Site City": "Site City"' in html

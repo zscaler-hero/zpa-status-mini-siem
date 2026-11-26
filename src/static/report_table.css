@@ -1,0 +1,41 @@
+/* Report page: virtual table (static/report_table.js). Rows have a fixed
+   height so the scroll position maps to a row index without measuring. */
+
+.rt-meta { margin-bottom: 0.8rem; color: #666; font-size: 0.85rem; }
+.rt-meta.rt-error { color: #c0392b; }
+
+.rt-toolbar { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.8rem; }
+.rt-toolbar input[type="search"] { flex: 1 1 18rem; min-width: 12rem; padding: 0.35rem 0.6rem; border: 1px solid #ccc; border-radius: 4px; font-size: 0.85rem; }
+.rt-toolbar select { padding: 0.3rem 0.5rem; font-size: 0.85rem; max-width: 22rem; }
+.rt-site-filter { display: inline-flex; gap: 0.4rem; align-items: center; }
+
+.rt-columns { position: relative; }
+.rt-columns > summary { list-style: none; cursor: pointer; user-select: none; }
+.rt-columns > summary::-webkit-details-marker { display: none; }
+.rt-columns-panel { position: absolute; right: 0; z-index: 20; margin-top: 0.3rem; width: 26rem; max-width: 90vw;
+    background: #fff; border: 1px solid #d0d7e2; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,0.15); padding: 0.8rem; }
+.rt-presets { display: flex; gap: 0.4rem; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.rt-presets button { border: none; cursor: pointer; }
+.rt-presets button[aria-pressed="true"] { background: #fff; color: #2f5496; box-shadow: inset 0 0 0 2px #2f5496; }
+.rt-presets .rt-reset { background: #6c757d; }
+.rt-column-list { display: grid; grid-template-columns: 1fr 1fr; gap: 0.15rem 0.8rem; max-height: 50vh; overflow-y: auto; margin-bottom: 0.5rem; }
+.rt-column-list .rt-group { grid-column: 1 / -1; font-size: 0.75rem; font-weight: 600; color: #2f5496; margin-top: 0.4rem; text-transform: uppercase; letter-spacing: 0.03em; }
+.rt-column-list label { font-size: 0.85rem; display: flex; gap: 0.35rem; align-items: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.rt-scroll { height: calc(100vh - 16rem); min-height: 22rem; overflow: auto; border: 1px solid #e3e7ee; border-radius: 4px; }
+.rt-scroll:focus { outline: 2px solid #9fb6e0; outline-offset: 1px; }
+.rt-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; width: auto; min-width: 100%; }
+.rt-table th { position: sticky; top: 0; z-index: 2; padding: 0; height: 2.6rem; vertical-align: middle; }
+.rt-table th button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 0.3rem 0.6rem; cursor: pointer;
+    font-weight: 600; line-height: 1.15; overflow: hidden; text-overflow: ellipsis; }
+.rt-table th button:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.rt-table th[aria-sort="ascending"] button::after { content: " \25B2"; font-size: 0.7em; }
+.rt-table th[aria-sort="descending"] button::after { content: " \25BC"; font-size: 0.7em; }
+.rt-table th.rt-static { padding: 0.3rem 0.6rem; }
+.rt-table td { height: 34px; padding: 0 0.6rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rt-table tr.rt-spacer td { padding: 0; border: none; height: auto; }
+.rt-table tr.rt-spacer:hover { background: transparent; }
+.rt-table .tag-muted { display: inline; margin-left: 0.3rem; }
+.rt-table .trace-user-link { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
+.rt-table td.rt-num { text-align: right; font-variant-numeric: tabular-nums; }
+.rt-empty { color: #999; font-style: italic; text-align: center; }

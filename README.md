@@ -46,7 +46,7 @@ Optional site enrichment:
 | **rsyslog** | Receives ZPA syslog on TCP/514, writes to `/var/log/zpa/` (enabled at boot by the installer) |
 | **logrotate** | Daily rotation, 30-day retention, gzip compression |
 | **report_generator.py** | Streams logs (line-by-line, pre-filter before `json.loads`), consolidates sessions via per-SID accumulators, writes Excel/JSON/CSV + a small `.summary.json` sidecar for the dashboard |
-| **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search, download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files |
+| **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search, download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files; the report page is drawn in the browser by `static/report_table.js` (virtual rows, column picker with Light/Medium/Full templates) |
 | **share_upload.py** | Uploads reports to SMB/CIFS or SCP shares |
 | **zpa_siem_ctl.py** | Management CLI: health checks, report regeneration, share upload test, debug commands (`rawlog`, `explain`, `stats`, `ingest`, `logfiles`) |
 | **debug_tools.py** | Read-only raw log helpers behind the CLI debug commands |
@@ -240,6 +240,38 @@ Disable the button entirely via `[dashboard] enable_on_demand = false` in
 sudo /opt/zpa-siem/venv/bin/python3 /opt/zpa-siem/report_generator.py \
      --date "$(date +%F)" --no-upload
 ```
+
+### Report page: columns and large days (web dashboard)
+
+The report page loads the day's rows as JSON (`/report/<date>/rows`, gzipped)
+and draws only the rows in view, so a day of 20,000 sessions opens in well
+under a second and stays fluid while scrolling, sorting and filtering.
+
+- **Columns**: the *Columns* button opens the list of every column of the
+  report, grouped (Session, Network, Client, Site, Traffic), plus three
+  templates: **Light** (who, when, from where), **Medium** (the default) and
+  **Full** (every column, including End Date, Track ID, Sessions, Parallel To,
+  Via PSE, Probe Public IP). **Reset** goes back to Medium. The choice is
+  saved in the browser (localStorage), per user and per PC; downloads always
+  contain every column.
+- **Filter** box: words matched against user, IPs, device, city, version,
+  Trusted Network, end reason, Track ID and site names (all words must match).
+  With site enrichment on, the Site and Match selects narrow the rows further.
+- **Sort**: click a column header (again to reverse); empty values go last.
+
+Measured on a synthetic day of 20,000 rows, dashboard and browser on the same
+PC (old page = every row rendered server-side):
+
+| | Old page | Current page |
+|---|---|---|
+| Transferred | 30 MB HTML | 15 KB page + 2.3 MB gzipped JSON |
+| Table ready | 12.8 s | ~0.3 s |
+| Elements in the page | ~608,000 | ~1,500 |
+| Sort by user | 1.2 s | 20-40 ms |
+| Filter | 0.5 s (site only) | < 60 ms (any text) |
+
+The gzipped body is cached in memory for the last 4 reports opened and
+rebuilt when the report file changes (regen, on-demand run).
 
 ### Application log
 
@@ -625,7 +657,9 @@ day can be explained); regenerating a day always uses the current catalog.
   to the share (see above).
 - Report list and report page: "Excel + sites" and "CSV + sites" downloads
   next to the standard ones when the enriched files exist.
-- Report page: Site columns plus a filter by site and by match outcome.
+- Report page: Site columns (in the Light, Medium and Full templates, see
+  [Report page](#report-page-columns-and-large-days-web-dashboard)) plus a
+  filter by site and by match outcome.
 - Search: **by site** (any part of the name; main or other sites).
 
 ## 🔒 Dashboard Security
@@ -708,7 +742,9 @@ ZPA deployments (10k+ users, tens of millions of log records per day):
   row-by-row; CSV streams via `csv.DictWriter`.
 - The dashboard reads `{date}.summary.json` sidecars to render the index and
   to pre-filter username searches, avoiding multi-MB JSON loads on every
-  request.
+  request. The report page never parses the day's JSON on the server: it
+  sends the file gzipped (cached for the last 4 reports, a few MB) and the
+  browser draws only the visible rows.
 
 Measured peak RSS on a real two-file day of logs (~1.4M records, 4.4k user
 sessions): **~62 MB**.
