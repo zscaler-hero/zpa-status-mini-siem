@@ -3,7 +3,8 @@
 Synthetic, anonymised records (example.com users, documentation IP ranges)
 reproducing each pattern: parallel open tunnels (duplicate rows), connection
 attempt bursts, stale tunnels after a network change, Private Service Edge
-sessions with their probe and Service Edge twin, concurrent devices.
+sessions with their probe and Service Edge twin, concurrent devices, two
+tunnels of one device of which only one carries the Trusted Network.
 """
 
 import os
@@ -152,6 +153,45 @@ def test_overlap_from_another_device_is_not_merged():
     rows, decisions = build(a + b)
     assert len(rows) == 2
     assert decisions[1]["rule"] == "device_changed"
+
+
+def test_parallel_tunnel_without_trusted_network_joins_the_row():
+    """One device opens two tunnels on the same uplink; only the first one
+    carries TrustedNetworksNames. One row, with the Trusted Network kept."""
+    up = dict(pub=OFFICE_EGRESS, priv=LAN)
+    main = session("TN", at(9, 0), at(15, 0), tn=("Corp",), **up)
+    twin = session("NOTN", at(9, 0, 20), at(15, 0, 5), **up)
+    rows, decisions = build(main + twin)
+    assert len(rows) == 1
+    assert rows[0]["Sessions"] == 2 and rows[0]["Trusted Network"] == "Corp"
+    assert decisions[1]["rule"] == "same_uplink"
+
+    # Same pair, the tunnel without Trusted Network first: the value is kept
+    # even when the descriptive fields come from it.
+    rows, _ = build(session("NOTN", at(9, 0), at(15, 0, 5), **up)
+                    + session("TN", at(9, 0, 20), at(15, 0), tn=("Corp",), **up))
+    assert len(rows) == 1 and rows[0]["Trusted Network"] == "Corp"
+
+    # Both still open (no DISCONNECTED yet): same answer.
+    rows, decisions = build(session("TN", at(9, 0), None, tn=("Corp",), **up)
+                            + session("NOTN", at(9, 0, 20), None, **up))
+    assert len(rows) == 1 and decisions[1]["rule"] == "same_uplink"
+
+
+def test_trusted_network_change_on_other_ips_stays_apart():
+    """Leaving the office for a home network: other IPs, two rows."""
+    office = session("LAN1", at(9, 0), at(12, 0), tn=("Corp",), pub=LAN, priv=LAN)
+    home = session("HOME", at(11, 59, 50), at(14, 0))
+    rows, decisions = build(office + home)
+    assert len(rows) == 2 and decisions[1]["rule"] == "trusted_network_changed"
+
+
+def test_same_uplink_needs_the_same_device():
+    up = dict(pub=OFFICE_EGRESS, priv=LAN)
+    a = session("A", at(9, 0), at(12, 0), tn=("Corp",), **up)
+    b = session("B", at(9, 0, 20), at(12, 0), host="LT-0002", **up)
+    rows, decisions = build(a + b)
+    assert len(rows) == 2 and decisions[1]["rule"] == "trusted_network_changed"
 
 
 def test_pse_session_gets_probe_egress_and_twin_flag():

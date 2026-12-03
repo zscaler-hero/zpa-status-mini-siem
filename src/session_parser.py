@@ -549,7 +549,9 @@ def _merge_decision(current: dict, s: dict, gap_sec: float) -> "tuple[bool, str,
     """Decide whether s should be merged into the current chain, and why.
 
     Two sessions merge when, within the same Trusted Network and gap <= 60s,
-    at least one of these holds:
+    at least one of these holds (a different Trusted Network does not stop
+    the merge when Device, Public IP and Private IP all match one segment of
+    the chain, see `_same_uplink`):
       1. same Public IP as some segment already in the chain (same uplink),
       2. same Private IP as some segment in the chain (Public/Private Edge
          transition: client interface unchanged, egress path differs),
@@ -566,6 +568,11 @@ def _merge_decision(current: dict, s: dict, gap_sec: float) -> "tuple[bool, str,
     cur_tn = current.get("Trusted Network", "")
     s_tn = s.get("Trusted Network", "")
     if cur_tn != s_tn:
+        if _same_uplink(current, s):
+            return True, "same_uplink", (
+                f"same device, Public IP {s.get('Public IP')} and Private IP "
+                f"{s.get('Private IP')}; Trusted Network '{cur_tn or 'none'}' -> "
+                f"'{s_tn or 'none'}' (gap {gap_sec:.0f}s)")
         return False, "trusted_network_changed", (
             f"Trusted Network '{cur_tn or 'none'}' -> '{s_tn or 'none'}'")
 
@@ -589,6 +596,24 @@ def _merge_decision(current: dict, s: dict, gap_sec: float) -> "tuple[bool, str,
         return True, "overlap", f"overlaps the track by {-gap_sec:.0f}s"
     return False, "no_common_ip", (
         f"no Public/Private IP in common and no overlap (gap {gap_sec:.0f}s)")
+
+
+def _same_uplink(current: dict, s: dict) -> bool:
+    """Same device on exactly the same uplink as one segment of the chain.
+
+    ZCC can keep two tunnels up at once from one device and one network, and
+    only one of them may carry TrustedNetworksNames: the Trusted Network is
+    then an attribute of the tunnel, not of the network, and must not split
+    the row. Requiring the same Device, Public IP and Private IP on a single
+    segment keeps a real change of network (other IPs) or a second device
+    apart.
+    """
+    cur_dev, s_dev = current.get("Device", ""), s.get("Device", "")
+    s_pub, s_priv = s.get("Public IP", ""), s.get("Private IP", "")
+    if not (cur_dev and cur_dev == s_dev and s_pub and s_priv):
+        return False
+    return any(seg[2] == s_pub and seg[3] == s_priv
+               for seg in current.get("_ip_history", []))
 
 
 def _can_merge(current: dict, s: dict, gap_sec: float) -> bool:
@@ -717,7 +742,18 @@ def _attempt_burst_decision(current: dict, s: dict,
 
 
 def _absorb(current: dict, s: dict) -> None:
-    """Fold session s into the chain: ids, IP history, bytes, end, flags."""
+    """Fold session s into the chain: ids, IP history, bytes, end, flags.
+
+    A row joined across tunnels with and without Trusted Network (rule
+    `same_uplink`) keeps the non-empty value, whichever segment it came from.
+    """
+    trusted = current.get("Trusted Network", "") or s.get("Trusted Network", "")
+    _absorb_segment(current, s)
+    if not current.get("Trusted Network"):
+        current["Trusted Network"] = trusted
+
+
+def _absorb_segment(current: dict, s: dict) -> None:
     current["_session_ids"].extend(s.get("_session_ids", []))
     current["_ip_history"].extend(s.get("_ip_history", []))
     current["Bytes Rx"] = current["Bytes Rx"] + s["Bytes Rx"]

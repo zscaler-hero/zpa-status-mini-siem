@@ -345,7 +345,7 @@ at a time, results cached) and shows:
 |---------|-------------------|
 | Reconciliation banner | Whether the rows rebuilt now from the raw logs match the report on disk. A typical difference: the report was generated at 00:05 while a session was still open ("In corso") and its `DISCONNECTED` arrived later. Regenerate with `zpa-siem-ctl regen DATE` |
 | Day timeline | One lane per track, one bar per SessionID; excluded SessionIDs in a muted lane |
-| Merge decisions | For every SessionID, in processing order: joined track N (same Public IP / same Private IP / overlap on the same device / attempt burst) or started a new track (gap > 60s, Trusted Network changed, no IP in common, overlap from another device, open track on another network or device) |
+| Merge decisions | For every SessionID, in processing order: joined track N (same Public IP / same Private IP / overlap on the same device / attempt burst / same device and uplink with a different Trusted Network) or started a new track (gap > 60s, Trusted Network changed, no IP in common, overlap from another device, open track on another network or device) |
 | Tracks: Activity | Last activity, end reason (timeout chips in amber), stale tunnel, attempts, via PSE, probe egress IP, parallel tracks |
 | Sessions | Every SessionID with its verdict (kept, auth probe < 5s, excluded ClientType, version filter, belongs to another day) |
 | Records | Every raw record with the track it contributed to, or why it was excluded; records whose payload repeats an earlier one of the same SessionID are flagged as repeats; the original syslog line is one click away |
@@ -819,7 +819,8 @@ single consolidated row when **all** of these hold:
 
 - same `Username` and same `Date`
 - same `TrustedNetworksNames` (the strongest signal of "physical location",
-  no merge across Trusted/Untrusted boundaries)
+  no merge across Trusted/Untrusted boundaries), with one exception: see
+  **Parallel tunnel without Trusted Network** below
 - effective gap `<= 60s`, where the effective gap is `next.start - max(end_dt
   across the chain)` and a negative value means temporal overlap
 
@@ -832,9 +833,20 @@ AND **at least one** of these reasons holds:
 | **Temporal overlap** | `next.start < max(chain.end)` on the **same Device**. ZPA keeps the previous tunnel "alive" after a network change, so old and new tunnels coexist; the user is already on the new one. An overlap from another device is a concurrent access and is never merged (`device_changed`). |
 
 If the gap exceeds 60 seconds, no merge regardless of IP commonality. If
-`TrustedNetworksNames` changes, no merge regardless of timing.
+`TrustedNetworksNames` changes, no merge regardless of timing, except for the
+parallel tunnel case below.
 
-Two more rules:
+Three more rules:
+
+- **Parallel tunnel without Trusted Network** (`same_uplink`): a device can
+  keep two ZPA tunnels up at once from the same network, and only one of
+  them may carry `TrustedNetworksNames` (the other arrives empty, with the
+  same Public and Private IP). The Trusted Network is then an attribute of
+  the tunnel, not of the network, so a different value does not split the
+  row when the **Device, Public IP and Private IP** all match one segment
+  of the chain. The row keeps the non-empty Trusted Network. A real change
+  of network has other IPs and still starts a new row
+  (`trusted_network_changed`), and another device is never merged.
 
 - **Open track** (`In corso`, no DISCONNECTED yet): there is no gap to
   measure, the next candidate is concurrent. It joins the open track only on

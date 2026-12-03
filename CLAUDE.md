@@ -149,7 +149,7 @@ See `config/config.ini.example` for all settings with documentation.
 1. Filter: only `zpn_client_type_zapp` (real user sessions)
 2. Discard: auth probes (duration < 5 seconds)
 3. Flag: 2-record sessions under 240 s and 50 KB Rx are connection attempts
-4. Merge: consecutive sessions with gap <= 60 seconds (same Trusted Network, same Public or Private IP, or overlap on the same Device); an open ("In corso") track absorbs only same-device, same-IP sessions; attempt bursts (same IP, gap <= 20 min) collapse into one row
+4. Merge: consecutive sessions with gap <= 60 seconds (same Trusted Network, same Public or Private IP, or overlap on the same Device; a different Trusted Network does not split when Device, Public IP and Private IP all match one segment, `same_uplink`: a parallel tunnel without TrustedNetworksNames, the row keeps the non-empty value); an open ("In corso") track absorbs only same-device, same-IP sessions; attempt bursts (same IP, gap <= 20 min) collapse into one row
 5. Annotate (no merge): End Date, Track ID, Sessions, Attempts, Last Activity (last Rx growth), End Reason (timeout = idle >= 10 min), Parallel To, Stale Tunnel, Via PSE (26.x twin), Probe Public IP (egress of the sub-5 s probe for PSE rows); optional `trim_stale_end`
 6. Convert: timestamps from UTC to configured timezone
 7. Output: one row per consolidated session; the 17 legacy columns stay first and unchanged, new ones are appended (`LEGACY_REPORT_COLUMNS`)
