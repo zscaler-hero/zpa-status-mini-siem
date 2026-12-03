@@ -5,7 +5,7 @@
 
 <div class="card">
     <form class="search-form" action="/search" method="GET">
-        <input type="text" name="q" placeholder="{{ 'Search by site name...' if by == 'site' else 'Search by username...' }}" value="{{ query or '' }}" autofocus>
+        <input type="text" name="q" placeholder="{{ 'Search by site name...' if by == 'site' else 'Search by username...' }}" value="{{ query or '' }}" maxlength="{{ max_len }}" autofocus>
         {% if sites_enabled %}
         <select name="by" aria-label="Search by">
             <option value="user"{% if by != 'site' %} selected{% endif %}>User</option>
@@ -23,10 +23,12 @@
     </p>
     {% if results %}
     <div style="margin-bottom: 0.8rem;">
-        <a href="{{ url_for('search_export', q=query, by=by, format='xlsx') }}" class="btn" title="These sessions in the daily report layout">Excel</a>
+        {% set xlsx_ok = results|length <= xlsx_max_rows %}
+        {% if xlsx_ok %}<a href="{{ url_for('search_export', q=query, by=by, format='xlsx') }}" class="btn" title="These sessions in the daily report layout">Excel</a>{% endif %}
         <a href="{{ url_for('search_export', q=query, by=by, format='csv') }}" class="btn" title="These sessions in the daily report layout">CSV</a>
-        {% if has_sites %}<a href="{{ url_for('search_export', q=query, by=by, format='xlsx', sites=1) }}" class="btn" title="Standard columns plus the site columns">Excel + sites</a>
+        {% if has_sites %}{% if xlsx_ok %}<a href="{{ url_for('search_export', q=query, by=by, format='xlsx', sites=1) }}" class="btn" title="Standard columns plus the site columns">Excel + sites</a>{% endif %}
         <a href="{{ url_for('search_export', q=query, by=by, format='csv', sites=1) }}" class="btn" title="Standard columns plus the site columns">CSV + sites</a>{% endif %}
+        {% if not xlsx_ok %}<span class="tag-muted">Excel export up to {{ xlsx_max_rows }} rows: narrow the search or use the CSV.</span>{% endif %}
     </div>
     <div class="overflow-x">
     <table class="sortable">

@@ -103,10 +103,11 @@ def set_security_headers(response):
     """
     for name, value in _SECURITY_HEADERS.items():
         response.headers.setdefault(name, value)
-    # Report pages carry usernames and IPs: never keep them in browser or
-    # proxy caches.
+    # Report pages and downloads carry usernames and IPs: never keep them in
+    # browser or proxy caches. Assigned, not defaulted: send_file already sets
+    # "no-cache", which still lets the browser store the file.
     if request.endpoint != "static":
-        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 
@@ -721,6 +722,12 @@ def trace_xlsx(date):
     )
 
 
+_SEARCH_MAX_LEN = 256
+# An Excel export of 100,000 rows takes ~40 s and holds the worker; past this
+# only the CSV (fast, same content) is offered.
+EXPORT_XLSX_MAX_ROWS = 50000
+
+
 def _search_params():
     query = request.args.get("q", "").strip()
     by = "site" if request.args.get("by") == "site" else "user"
@@ -776,11 +783,16 @@ def _search_sessions(query, by):
 @login_required
 def search():
     query, by = _search_params()
+    if len(query) > _SEARCH_MAX_LEN:
+        flash(f"The search text is limited to {_SEARCH_MAX_LEN} characters.")
+        query = ""
     if not query:
-        return render_template("search.html", query=None, results=None, by=by)
+        return render_template("search.html", query=None, results=None, by=by,
+                               max_len=_SEARCH_MAX_LEN)
     results = _search_sessions(query, by)
     return render_template("search.html", query=query, results=results, by=by,
-                           has_sites=any("site_match" in r for r in results))
+                           has_sites=any("site_match" in r for r in results),
+                           max_len=_SEARCH_MAX_LEN, xlsx_max_rows=EXPORT_XLSX_MAX_ROWS)
 
 
 _EXPORT_MIMETYPES = {
@@ -797,7 +809,7 @@ def search_export():
     query, by = _search_params()
     fmt = request.args.get("format", "xlsx")
     with_sites = request.args.get("sites") == "1"
-    if not query or len(query) > 256 or fmt not in _EXPORT_MIMETYPES:
+    if not query or len(query) > _SEARCH_MAX_LEN or fmt not in _EXPORT_MIMETYPES:
         abort(400)
 
     # Lazy import: the generator pulls in openpyxl and the catalog code.
@@ -809,6 +821,10 @@ def search_export():
     results = _search_sessions(query, by)
     if with_sites and not any("site_match" in r for r in results):
         abort(404)
+    if fmt == "xlsx" and len(results) > EXPORT_XLSX_MAX_ROWS:
+        flash(f"{len(results)} sessions: the Excel export is limited to "
+              f"{EXPORT_XLSX_MAX_ROWS} rows. Use the CSV export or a narrower search.")
+        return redirect(url_for("search", q=query, by=by))
     rows = [json_row_to_session(r) for r in results]
     columns = headers = None
     if with_sites:

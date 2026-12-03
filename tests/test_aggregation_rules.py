@@ -243,3 +243,32 @@ def test_last_activity_on_another_day_carries_the_date():
 
     (row,), _ = build(session("SAME", at(9, 0), at(10, 0)))
     assert row["Last Activity"] == "11:00:00"  # same day: time only
+
+
+def test_json_row_round_trip():
+    """json_row_to_session undoes _session_to_json_row on every report
+    column, with lists, flags, counters and site fields populated."""
+    from report_generator import _session_to_json_row, json_row_to_session
+    from session_parser import REPORT_COLUMNS
+    from site_enrichment import SITE_COLUMNS
+
+    home = session("HOME", at(12, 46), at(14, 0, 29), rx_until=at(13, 46))
+    office = session("LAN1", at(13, 47, 35), at(17, 0), pub=LAN, priv=LAN, tn=("Corp",))
+    other = session("OTHER", at(12, 50), at(13, 0), pub="203.0.113.99",
+                    priv="192.168.7.7", host="LT-0002")
+    rows, _ = build(home + office + other, trim_stale_end=True)
+    rows[0].update({"Other Public IPs": "198.51.100.1, 198.51.100.2",
+                    "Other Private IPs": "192.168.1.21", "Via PSE": "yes",
+                    "Probe Public IP": OFFICE_EGRESS,
+                    "Site": "A / B", "Site Type": "Branch", "Site City": "X",
+                    "Site Region": "Y", "Site Match": "ambiguous", "Other Sites": "C, D",
+                    "_site_candidates": ["A", "B"], "_other_sites": ["C", "D"]})
+    assert rows[0]["Stale Tunnel"] == "yes" and rows[0]["Parallel To"]
+    for r in rows:
+        back = json_row_to_session(_session_to_json_row(r))
+        cols = REPORT_COLUMNS + (SITE_COLUMNS if "Site Match" in r else [])
+        assert {c: back[c] for c in cols} == {c: r[c] for c in cols}
+        if "Site Match" not in r:
+            assert all(back[c] == "" for c in SITE_COLUMNS)
+    # Keys missing in an older JSON row come back empty, never KeyError.
+    assert json_row_to_session({"username": "u"})["Parallel To"] == ""

@@ -282,8 +282,11 @@ those rows in the daily report layout (same columns, same order, same
 formatting: the files come from the daily report's own writers), so a
 user's history can be handed over as one file. When the rows carry site
 data, **Excel + sites** and **CSV + sites** add the site columns, as in the
-enriched daily files. Rows are in the order shown on the page (newest
-first). The file name is `zpa-search-<user|site>-<query>[.sites].<xlsx|csv>`
+enriched daily files; rows of days generated before the site enrichment
+was on have every site column empty, `Site Match` included. Rows are in the
+order shown on the page (newest first). Excel is offered up to 50,000 rows
+(beyond that it would hold the dashboard for minutes); the CSV has no
+limit. The file name is `zpa-search-<user|site>-<query>[.sites].<xlsx|csv>`
 and every export is logged in `app.log` (`event=search_export`).
 
 ### Application log

@@ -231,3 +231,20 @@ def test_search_export_needs_login(app_env):
         s.clear()
     r = client.get("/search/export?q=bob&format=csv", base_url="https://localhost")
     assert r.status_code == 302 and "/login" in r.headers["Location"]
+
+
+def test_search_export_xlsx_row_cap(app_env, monkeypatch):
+    client, _ = app_env
+    monkeypatch.setattr(web_dashboard, "EXPORT_XLSX_MAX_ROWS", 2)
+    _, html = _get(client, "/search?q=x")
+    assert "format=xlsx" not in html and "format=csv" in html and "up to 2 rows" in html
+    r = client.get("/search/export?q=x&format=xlsx", base_url="https://localhost")
+    assert r.status_code == 302 and "/search?q=x" in r.headers["Location"]
+    r = client.get("/search/export?q=x&format=csv", base_url="https://localhost")
+    assert r.status_code == 200 and r.headers["Cache-Control"] == "no-store"
+
+
+def test_search_too_long_query(app_env):
+    client, _ = app_env
+    code, html = _get(client, "/search?q=" + "a" * 257)
+    assert code == 200 and "limited to 256 characters" in html and "sessions found" not in html
