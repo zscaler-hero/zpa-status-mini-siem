@@ -46,7 +46,7 @@ Optional site enrichment:
 | **rsyslog** | Receives ZPA syslog on TCP/514, writes to `/var/log/zpa/` (enabled at boot by the installer) |
 | **logrotate** | Daily rotation, 30-day retention, gzip compression |
 | **report_generator.py** | Streams logs (line-by-line, pre-filter before `json.loads`), consolidates sessions via per-SID accumulators, writes Excel/JSON/CSV + a small `.summary.json` sidecar for the dashboard |
-| **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search, download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files; the report page is drawn in the browser by `static/report_table.js` (virtual rows, column picker with Light/Medium/Full templates) |
+| **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search (results exportable as Excel/CSV and their `+ sites` variant), download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files; the report page is drawn in the browser by `static/report_table.js` (virtual rows, column picker with Light/Medium/Full templates) |
 | **share_upload.py** | Uploads reports to SMB/CIFS or SCP shares |
 | **zpa_siem_ctl.py** | Management CLI: health checks, report regeneration, share upload test, debug commands (`rawlog`, `explain`, `stats`, `ingest`, `logfiles`) |
 | **debug_tools.py** | Read-only raw log helpers behind the CLI debug commands |
@@ -722,7 +722,7 @@ Every dashboard response, redirects and errors included, carries:
 | `X-Content-Type-Options` | `nosniff` |
 | `X-Frame-Options` | `DENY` |
 | `Referrer-Policy` | `no-referrer` |
-| `Cache-Control` | `no-store` |
+| `Cache-Control` | `no-store` (downloads and exports included) |
 
 The session cookie is `Secure`, `HttpOnly` and `SameSite=Lax`. The login form
 has `autocomplete="off"` on the form and on both fields. Modern browsers
@@ -1009,6 +1009,20 @@ SID-D2: 19:00:00 -> 22:00:00   pub 198.51.100.50   priv 192.168.1.5   (empty)
 Gap is 1h15m (>> 60s) and `TrustedNetworksNames` differs (the user moved
 from corporate network to a home network). Two separate rows in the report,
 regardless of any IP commonality.
+
+#### Example D2: Parallel tunnel without Trusted Network (Same uplink)
+
+```
+SID-D3: 10:16:05 -> 16:47:45   pub 203.0.113.44   priv 10.20.30.68   Trusted   LT-0001
+SID-D4: 10:16:25 -> 15:38:30   pub 203.0.113.44   priv 10.20.30.68   (empty)   LT-0001
+```
+
+The device keeps a second tunnel up from the same network, and only the
+first one carries `TrustedNetworksNames`. Before the `same_uplink` rule the
+different Trusted Network split them into two rows overlapping for five
+hours; now Device, Public IP and Private IP all match, so they are **one
+row** with `Trusted Network = Trusted`. On a field day this took a user from
+7 rows to 2. Example D still gives two rows: the IPs differ there.
 
 #### Example E: Pure Private Service Edge work (no public-class IP)
 

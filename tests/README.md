@@ -63,4 +63,15 @@ by the suite.
 | `test_site_options.py` | Enrichment switch and share variant (`options.json`, fallbacks, upload of the chosen file) |
 | `test_site_fetch.py` | SFTP fetch with fake `sftp`/`ssh-keyscan`: host keys, error classes, size cap, accept/reject, archive, rollback |
 | `test_ctl_sites.py` | `zpa-siem-ctl sites ...`, `help`, health/reindex/selftest parts |
-| `test_dashboard_sites.py` | Sites page and report options, both downloads, report filter, search by site |
+| `test_dashboard_sites.py` | Sites page and report options, both downloads, report filter, search by site, search export (four formats, Excel row cap, bad requests, login) |
+
+## Aggregation and search export tests
+
+`test_aggregation_rules.py` builds synthetic records in code for each merge
+rule seen in the field (open parallel tunnels, attempt bursts, stale tunnels,
+PSE twins, concurrent devices, the parallel tunnel without Trusted Network of
+`same_uplink`) and checks that `json_row_to_session` undoes the JSON row
+mapping. `test_dashboard_sidecar.py::test_search_export_matches_daily_report`
+exports every user of the fixture day from the Search page and compares the
+CSV and Excel with the daily files (needs the fixture above).
+
