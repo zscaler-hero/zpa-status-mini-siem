@@ -343,7 +343,7 @@ On the report page and in search results:
 - the **Trace** button on a row opens a side drawer focused on that track;
 - clicking a **username** opens the same drawer for the user's whole day.
 
-The drawer scans the raw logs of that day on demand (a few seconds; one scan
+The drawer scans the raw logs of that day on demand (the time depends on the volume of logs; one scan
 at a time, results cached) and shows:
 
 | Section | What it tells you |

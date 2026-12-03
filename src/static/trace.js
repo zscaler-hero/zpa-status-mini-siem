@@ -732,7 +732,7 @@
       box.className = 'tr-state tr-state-loading';
       append(box, [h('div', 'tr-spinner', null, { 'aria-hidden': 'true' }),
         h('p', 'tr-state-title', 'Scanning raw logs for ' + ctx.user + ' on ' + ctx.date),
-        h('p', 'tr-muted', 'Reading the day’s syslog file (plus the following one for late DISCONNECTED records) and rebuilding the rows with the report code. This usually takes 2 to 5 seconds.'),
+        h('p', 'tr-muted', 'Reading the day’s syslog files (and those of the next days, for sessions still open at the rotation) and rebuilding the rows with the report code. It can take a while: the time depends on how many log records there are.'),
         h('div', 'tr-skel', [h('div', 'tr-skel-line w60'), h('div', 'tr-skel-line w90'), h('div', 'tr-skel-line w80'), h('div', 'tr-skel-line w40')])]);
     } else if (status === 'busy') {
       box.className = 'tr-state tr-state-busy';
