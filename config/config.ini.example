@@ -28,6 +28,11 @@ port = 514
 protocol = tcp
 # Directory where rsyslog writes ZPA log files
 log_dir = /var/log/zpa
+# Days of raw ZPA log files kept by logrotate (/etc/logrotate.d/zpa, written
+# by install.sh from this value: change it with install.sh --configure). The
+# log trace and the debug commands only work on days still in these files.
+# Day D also reads the files of D+1 and D+2, so the minimum is 3.
+raw_retention_days = 30
 
 [logging]
 # Directory for the application log (separate from the ZPA syslog files).

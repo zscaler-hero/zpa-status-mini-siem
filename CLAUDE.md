@@ -24,7 +24,7 @@ Target platform: **Red Hat Enterprise Linux 9/10**.
 ```
 
 - **Syslog Collection**: rsyslog (RHEL built-in) receives ZPA logs on TCP/514 and writes to `/var/log/zpa/zpa.log`.
-- **Log Rotation**: logrotate handles daily rotation with 30-day retention, gzip compression, dateext naming.
+- **Log Rotation**: logrotate handles daily rotation with `[syslog] raw_retention_days` retention (asked by install.sh, default 30, minimum 3; written as `rotate N` in `/etc/logrotate.d/zpa`, also by `--configure`; `debug_tools.rotate_count` reads it back), gzip compression, dateext naming. The log trace only works within this window.
 - **Session Parser** (`src/session_parser.py`): Shared module for log parsing, session consolidation, and merge logic. Streaming pipeline: `iter_log_records` is a generator (pre-filter on raw line before `json.loads`); `build_sessions` accepts any `Iterable[dict]` and keeps one slim `_SessionAcc` (`__slots__`) per `SessionID` instead of a list of raw events. Peak RAM scales with distinct sessions, not raw records. Python 3.9 compatible.
 - **Report Generator** (`src/report_generator.py`): Runs daily (via systemd timer), generates Excel (openpyxl `write_only`) + CSV (`DictWriter` stream) + JSON (per-row stream) + a small `{date}.summary.json` sidecar for the dashboard, uploads to file share, cleans up old reports.
 - **Web Dashboard** (`src/web_dashboard.py`): Flask HTTPS app with basic auth, security headers on every response (HSTS, nosniff, X-Frame-Options, Referrer-Policy, no-store) and Secure/HttpOnly/SameSite session cookie, report browsing, user search (`GET /search/export` writes the results as Excel/CSV and their `.sites` variant with the daily report writers, via `report_generator.json_row_to_session`), Excel/CSV download, and an on-demand button to regenerate today's partial report (blocked after a configurable cutoff to avoid colliding with the nightly run). Reads `{date}.summary.json` sidecars for index and search; falls back to full JSON when a sidecar is absent. The report page is a shell: `GET /report/<date>/rows` sends the JSON file as is (gzipped, small LRU keyed by mtime/size) and `static/report_table.js` draws only the visible rows (fixed row height, values via `textContent` only), with the column picker (Light/Medium/Full templates, Reset = Medium, choice in localStorage + one-year `zpa_report_cols` cookie) and text/site filters.
@@ -135,7 +135,7 @@ See `config/config.ini.example` for all settings with documentation.
 
 ### What `install.sh` configures:
 1. rsyslog: drop-in config to receive ZPA syslog on TCP/514, write to `/var/log/zpa/`; enabled at boot (`systemctl enable rsyslog`)
-2. logrotate: daily rotation for `/var/log/zpa/` (30 days, gzip) and `/var/log/zpa-siem/app.log` (30 days, gzip, copytruncate)
+2. logrotate: daily rotation for `/var/log/zpa/` (`raw_retention_days`, default 30, gzip) and `/var/log/zpa-siem/app.log` (30 days, gzip, copytruncate)
 3. App log directory `/var/log/zpa-siem/` (0750)
 4. Firewall: open TCP/514
 5. Python venv + dependencies in `/opt/zpa-siem/` (vendored or online)

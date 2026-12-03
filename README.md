@@ -44,7 +44,7 @@ Optional site enrichment:
 | Component | Description |
 |-----------|-------------|
 | **rsyslog** | Receives ZPA syslog on TCP/514, writes to `/var/log/zpa/` (enabled at boot by the installer) |
-| **logrotate** | Daily rotation, 30-day retention, gzip compression |
+| **logrotate** | Daily rotation of the raw ZPA logs, retention asked by the installer (default 30 days), gzip compression |
 | **report_generator.py** | Streams logs (line-by-line, pre-filter before `json.loads`), consolidates sessions via per-SID accumulators, writes Excel/JSON/CSV + a small `.summary.json` sidecar for the dashboard |
 | **web_dashboard.py** | Flask HTTPS dashboard with auth, browse, search (results exportable as Excel/CSV and their `+ sites` variant), download, on-demand partial-report generation. Reads sidecars to render the index without parsing multi-MB JSON files; the report page is drawn in the browser by `static/report_table.js` (virtual rows, column picker with Light/Medium/Full templates) |
 | **share_upload.py** | Uploads reports to SMB/CIFS or SCP shares |
@@ -73,6 +73,8 @@ The installer will prompt for:
 - Timezone and max client version filter
 - Syslog port and protocol
 - Report retention and filename pattern
+- Raw ZPA log retention (default 30 days): how far back the log trace and
+  the debug commands can go (see [Raw log retention](#raw-log-retention))
 - Dashboard credentials (password: at least 12 characters, at least 3 of lowercase, uppercase, digits, symbols)
 - File share settings (optional)
 - HTTPS certificate: a CA-issued one (recommended) or a self-signed one
@@ -362,7 +364,8 @@ never as spreadsheet formulas.
 Notes:
 
 - Only dates whose raw logs are still on the server can be traced
-  (logrotate keeps 30 days; reports are kept longer). For older dates the
+  (logrotate keeps `raw_retention_days`, default 30; reports are usually
+  kept longer). For older dates the
   drawer shows only the report rows, flagged as no longer verifiable.
 - Records received after the report was generated are marked **late**: the
   nightly run could not see them, which explains most mismatches.
@@ -428,9 +431,31 @@ Exit codes: `rawlog` returns 2 when nothing matches; `explain` returns 3 when
 the report on disk differs from the rebuilt rows; `stats` and `ingest` return
 1 when they find a gap or a failed check, so they can be used in scripts.
 
-**Raw logs expire after 30 days.** If a row may become a matter of dispute,
-preserve the source files with `rawlog --preserve` before `logfiles` shows
-them as expiring.
+**Raw logs expire after `raw_retention_days` (default 30).** If a row may
+become a matter of dispute, preserve the source files with `rawlog
+--preserve` before `logfiles` shows them as expiring.
+
+### Raw log retention
+
+The reports are kept `retention_days` (default 180), the raw ZPA syslog
+files only `raw_retention_days` (default 30): a report older than that can
+still be opened and downloaded, but the log trace drawer and `rawlog`,
+`explain`, `stats` have nothing left to read. To trace further back, keep the
+raw logs longer:
+
+```bash
+sudo bash install.sh --configure   # "Raw ZPA log retention (days)", e.g. 90
+sudo zpa-siem-ctl logfiles         # keep count and expiry of each file
+```
+
+The installer writes the value to `config.ini` (`[syslog]
+raw_retention_days`) and to `/etc/logrotate.d/zpa` (`rotate N`). Before
+asking it shows the average size of the compressed days already on disk and
+the free space on `/var/log/zpa`, to size the disk: days x average size,
+plus one uncompressed day. Lowering the value deletes the extra files at the
+next rotation. The minimum is 3 (day D also reads the files of D+1 and D+2).
+Editing `/etc/logrotate.d/zpa` by hand works too, but the next
+`install.sh --configure` rewrites it from `config.ini`.
 
 ## 🛠️ Development Setup
 
@@ -1167,7 +1192,7 @@ never committed) it is added too, and the installer proposes its values.
 | Empty reports | `sudo zpa-siem-ctl stats --date YYYY-MM-DD` | Records per hour; GAP marks hours with no data |
 | A report row looks wrong | Dashboard **Trace** button, or `sudo zpa-siem-ctl explain --user U --date D` | Shows the SessionIDs behind the row and why they were merged or dropped |
 | Need the raw evidence | `sudo zpa-siem-ctl rawlog --user U --date D --out FILE --preserve DIR` | Do it before `zpa-siem-ctl logfiles` shows the day as expiring |
-| Drawer says "raw logs no longer available" | `sudo zpa-siem-ctl logfiles` | The day is older than logrotate retention (30 days) |
+| Drawer says "raw logs no longer available" | `sudo zpa-siem-ctl logfiles` | The day is older than the raw log retention (`raw_retention_days`, default 30; see [Raw log retention](#raw-log-retention)) |
 | Report not generated | `tail -100 /var/log/zpa-siem/app.log` or `journalctl -u zpa-report.service --since yesterday` | Check for errors, then `zpa-siem-ctl regen YYYY-MM-DD` |
 | Missing days | `sudo zpa-siem-ctl health` | Shows gaps, then `zpa-siem-ctl regen --all` |
 | Wrong timezone in reports | `cat /opt/zpa-siem/config.ini` | Update timezone, regenerate |

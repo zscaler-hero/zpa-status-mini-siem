@@ -3,7 +3,7 @@
 #
 # Interactive installer that configures:
 #   - rsyslog drop-in config for ZPA syslog reception
-#   - logrotate policy (30-day retention, daily rotation, gzip)
+#   - logrotate policy (raw log retention asked, default 30 days; daily rotation, gzip)
 #   - Firewall rules
 #   - Python venv + application in /opt/zpa-siem/
 #   - systemd timer for daily report generation
@@ -235,6 +235,23 @@ install_ca_certificate() {
     success "CA certificate installed:"
     openssl x509 -in "$CERT_DIR/cert.pem" -noout -subject -issuer -enddate 2>/dev/null | sed 's/^/    /'
     return 0
+}
+
+# ---------- raw log size hint ----------
+
+# Average size of the compressed daily files already on disk and free space,
+# shown before asking how many days to keep.
+raw_log_estimate() {
+    local dir=/var/log/zpa n avg
+    n=$(find "$dir" -maxdepth 1 -name 'zpa.log-*.gz' 2>/dev/null | wc -l)
+    if [ "$n" -gt 0 ]; then
+        avg=$(find "$dir" -maxdepth 1 -name 'zpa.log-*.gz' -printf '%s\n' 2>/dev/null \
+              | awk '{t+=$1} END {printf "%.0f", t/NR/1048576}')
+        info "Raw logs now: $n compressed days, ~${avg} MB per day (plus yesterday uncompressed)."
+    fi
+    if [ -d "$dir" ]; then
+        info "Free space for $dir: $(df -h --output=avail "$dir" 2>/dev/null | tail -1 | tr -d ' ')"
+    fi
 }
 
 # ---------- prompt helper ----------
@@ -482,6 +499,7 @@ EXISTING_GENERAL_MAX_CLIENT_VERSION="10"
 EXISTING_GENERAL_TRIM_STALE_END="true"
 EXISTING_SYSLOG_PORT="514"
 EXISTING_SYSLOG_PROTOCOL="tcp"
+EXISTING_SYSLOG_RAW_RETENTION_DAYS="30"
 EXISTING_REPORTS_SCHEDULE="06:00"
 EXISTING_REPORTS_RETENTION_DAYS="180"
 EXISTING_REPORTS_FILENAME_PATTERN="zpa-report-{date}"
@@ -583,6 +601,23 @@ CFG_SCHEDULE="00:05"
 info "Report generation: daily at 00:05 (covers previous day, midnight to midnight)"
 
 prompt CFG_RETENTION "Report retention (days)" "$EXISTING_REPORTS_RETENTION_DAYS"
+
+# Raw syslog files: the log trace and the debug commands read them, so a
+# report older than this can still be opened but no longer traced.
+raw_log_estimate
+while true; do
+    prompt CFG_RAW_RETENTION "Raw ZPA log retention (days, log trace and debug)" \
+        "$EXISTING_SYSLOG_RAW_RETENTION_DAYS"
+    # Day D needs the files of D+1 and D+2 (sessions open at the rotation).
+    if [[ "$CFG_RAW_RETENTION" =~ ^[0-9]+$ ]] && [ "$CFG_RAW_RETENTION" -ge 3 ] \
+            && [ "$CFG_RAW_RETENTION" -le 3650 ]; then
+        break
+    fi
+    warn "Invalid value: $CFG_RAW_RETENTION (a number of days, 3-3650)"
+done
+if [ "$CFG_RAW_RETENTION" -lt "$CFG_RETENTION" ]; then
+    info "Reports older than $CFG_RAW_RETENTION days stay browsable but cannot be traced."
+fi
 prompt CFG_FILENAME "Report filename pattern ({date} = YYYY-MM-DD)" "$EXISTING_REPORTS_FILENAME_PATTERN"
 
 header "Web Dashboard"
@@ -860,6 +895,7 @@ echo -e "  Max version:    ${BOLD}$CFG_MAX_CLIENT_VERSION${NC} (0=disabled)"
 echo -e "  Syslog:         ${BOLD}$CFG_SYSLOG_PROTOCOL/$CFG_SYSLOG_PORT${NC}"
 echo -e "  Report time:    ${BOLD}00:05 (midnight-to-midnight)${NC}"
 echo -e "  Retention:      ${BOLD}$CFG_RETENTION days${NC}"
+echo -e "  Raw logs:       ${BOLD}$CFG_RAW_RETENTION days${NC}"
 echo -e "  Filename:       ${BOLD}$CFG_FILENAME${NC}"
 echo -e "  Dashboard:      ${BOLD}$CFG_DASHBOARD_ENABLED${NC}"
 if [ "$CFG_DASHBOARD_ENABLED" = true ]; then
@@ -934,8 +970,8 @@ if [ "$CONFIGURE_ONLY" = false ]; then
 
     header "Configuring logrotate"
 
-    cp "$SCRIPT_DIR/config/logrotate-zpa" /etc/logrotate.d/zpa
-    chmod 644 /etc/logrotate.d/zpa
+    # /etc/logrotate.d/zpa (raw syslog) is written after config.ini, in
+    # --configure mode too, with the chosen retention.
 
     # Application log dir + its logrotate policy
     mkdir -p /var/log/zpa-siem
@@ -1124,6 +1160,10 @@ port = $CFG_SYSLOG_PORT
 protocol = $CFG_SYSLOG_PROTOCOL
 # Directory where rsyslog writes ZPA log files
 log_dir = /var/log/zpa
+# Days of raw ZPA log files kept by logrotate (/etc/logrotate.d/zpa, written
+# by install.sh from this value: change it with install.sh --configure). The
+# log trace and the debug commands only work on days still in these files.
+raw_retention_days = $CFG_RAW_RETENTION
 
 [logging]
 # Application log directory (managed by /etc/logrotate.d/zpa-siem-app)
@@ -1267,6 +1307,13 @@ if [ -f "$SITES_OPTIONS_FILE" ]; then
     info "Report options from config.ini apply (previous dashboard choices were the defaults)."
 fi
 
+# ---------- raw syslog retention (logrotate) ----------
+
+sed "s/^\([[:space:]]*rotate[[:space:]][[:space:]]*\)[0-9][0-9]*/\1$CFG_RAW_RETENTION/" \
+    "$SCRIPT_DIR/config/logrotate-zpa" > /etc/logrotate.d/zpa
+chmod 644 /etc/logrotate.d/zpa
+success "Raw ZPA logs kept $CFG_RAW_RETENTION days (/etc/logrotate.d/zpa)."
+
 # ---------- 7. systemd units (T019) ----------
 
 header "Configuring systemd"
@@ -1379,7 +1426,7 @@ fi
 header "Installation Complete"
 
 echo -e "  ${GREEN}Syslog:${NC}    rsyslog listening on ${CFG_SYSLOG_PROTOCOL^^}/${CFG_SYSLOG_PORT} → /var/log/zpa/"
-echo -e "  ${GREEN}Rotate:${NC}    daily, 30-day retention, gzip"
+echo -e "  ${GREEN}Rotate:${NC}    daily, ${CFG_RAW_RETENTION}-day retention, gzip"
 echo -e "  ${GREEN}App log:${NC}   /var/log/zpa-siem/app.log (rotated daily, 30-day retention)"
 echo -e "  ${GREEN}Reports:${NC}   daily at $CFG_SCHEDULE → $REPORTS_DIR"
 echo -e "  ${GREEN}Retention:${NC} $CFG_RETENTION days"
