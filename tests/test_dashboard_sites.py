@@ -196,3 +196,38 @@ def test_report_headers_use_catalog_names(app_env):
     cfg._parser.set("sites", "col_site_name", "u_denominazione")
     _, html = _get(client, f"/report/{DATE}")
     assert '"Site": "u_denominazione"' in html and '"Site City": "Site City"' in html
+
+
+def test_search_export_with_sites(app_env):
+    import csv
+    import io
+    client, _ = app_env
+    _, html = _get(client, "/search?q=filiale&by=site")
+    assert "sites=1" in html and "format=csv" in html
+    r = client.get("/search/export?q=filiale&by=site&format=csv&sites=1",
+                   base_url="https://localhost")
+    assert r.status_code == 200
+    assert "zpa-search-site-filiale.sites.csv" in r.headers["Content-Disposition"]
+    rows = list(csv.DictReader(io.StringIO(r.data.decode("utf-8-sig")), delimiter=";"))
+    assert [row["Username"] for row in rows] == ["alice@x"]
+    assert rows[0]["Site Match"] == "matched" and rows[0]["Other Sites"] == "FILIALE B"
+    # The standard variant keeps the standard columns only.
+    r = client.get("/search/export?q=filiale&by=site&format=csv", base_url="https://localhost")
+    header = r.data.decode("utf-8-sig").splitlines()[0]
+    assert "Site Match" not in header and header.startswith("Username;Date;")
+    r = client.get("/search/export?q=x&format=xlsx&sites=1", base_url="https://localhost")
+    assert r.status_code == 200 and r.mimetype.endswith("spreadsheetml.sheet")
+
+
+@pytest.mark.parametrize("qs", ["", "q=&format=csv", "q=bob&format=pdf", "q=" + "a" * 257])
+def test_search_export_bad_request(app_env, qs):
+    client, _ = app_env
+    assert client.get("/search/export?" + qs, base_url="https://localhost").status_code == 400
+
+
+def test_search_export_needs_login(app_env):
+    client, _ = app_env
+    with client.session_transaction() as s:
+        s.clear()
+    r = client.get("/search/export?q=bob&format=csv", base_url="https://localhost")
+    assert r.status_code == 302 and "/login" in r.headers["Location"]

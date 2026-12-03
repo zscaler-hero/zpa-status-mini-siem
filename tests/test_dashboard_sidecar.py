@@ -125,6 +125,49 @@ def test_search_skips_dates_without_username_match(tmp_path, monkeypatch):
     assert not full_loaded
 
 
+def test_search_export_matches_daily_report(tmp_path):
+    """Exporting the search of every user of the day gives back the daily
+    CSV and Excel rows: the JSON -> report columns mapping is lossless."""
+    import csv
+    import io
+
+    from openpyxl import load_workbook
+
+    out_dir = _run_generator(tmp_path)
+    _bind_dashboard_to(out_dir)
+    web_dashboard.app.config["TESTING"] = True
+    client = web_dashboard.app.test_client()
+    with client.session_transaction() as s:
+        s["authenticated"] = True
+
+    def key(row):
+        return row["Track ID"]
+
+    with open(os.path.join(out_dir, f"zpa-report-{REPORT_DATE}.csv"), encoding="utf-8-sig") as f:
+        daily = sorted(csv.DictReader(f, delimiter=";"), key=key)
+    # "@" is in every username of the sample.
+    r = client.get("/search/export?q=@&format=csv", base_url="https://localhost")
+    assert r.status_code == 200 and r.headers["Content-Disposition"].endswith('.csv"')
+    exported = sorted(csv.DictReader(io.StringIO(r.data.decode("utf-8-sig")), delimiter=";"),
+                      key=key)
+    assert len(daily) == 51 and exported == daily
+
+    r = client.get("/search/export?q=@&format=xlsx", base_url="https://localhost")
+    assert r.status_code == 200
+    ws = load_workbook(io.BytesIO(r.data)).active
+    values = list(ws.iter_rows(values_only=True))
+    daily_ws = load_workbook(os.path.join(out_dir, f"zpa-report-{REPORT_DATE}.xlsx")).active
+    daily_values = list(daily_ws.iter_rows(values_only=True))
+    assert values[0] == daily_values[0]
+    assert sorted(values[1:], key=lambda v: v[18]) == sorted(daily_values[1:], key=lambda v: v[18])
+
+    # No site fields in this report: no "+ sites" buttons, no sites export.
+    html = client.get("/search?q=@", base_url="https://localhost").get_data(as_text=True)
+    assert "format=xlsx" in html and "sites=1" not in html
+    r = client.get("/search/export?q=@&format=csv&sites=1", base_url="https://localhost")
+    assert r.status_code == 404
+
+
 def _bind_dashboard_to(reports_dir):
     """Point the Flask app's Config at a temporary reports directory."""
     from config import Config

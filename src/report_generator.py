@@ -191,6 +191,52 @@ def _session_to_json_row(s: dict) -> dict:
     }
 
 
+def json_row_to_session(row: dict) -> dict:
+    """Inverse of `_session_to_json_row`: a JSON report row back to the
+    report columns, so rows read from the JSON reports (dashboard search
+    export) go through the same Excel/CSV writers as the daily report.
+    Site columns are filled only when the row carries the site fields."""
+    s = {
+        "Username": row.get("username", ""),
+        "Date": row.get("date", ""),
+        "Session Start": row.get("session_start", ""),
+        "Session End": row.get("session_end", ""),
+        "Duration": row.get("duration", ""),
+        "Main Public IP": row.get("main_public_ip", ""),
+        "Other Public IPs": ", ".join(row.get("other_public_ips") or []),
+        "Main Private IP": row.get("main_private_ip", ""),
+        "Other Private IPs": ", ".join(row.get("other_private_ips") or []),
+        "City": row.get("city", ""),
+        "Country": row.get("country", ""),
+        "Device": row.get("device", ""),
+        "Platform": row.get("platform", ""),
+        "Client Version": row.get("client_version", ""),
+        "Trusted Network": row.get("trusted_network", ""),
+        "Bytes Rx": row.get("bytes_rx", ""),
+        "Bytes Tx": row.get("bytes_tx", ""),
+        "End Date": row.get("end_date", ""),
+        "Track ID": row.get("track_id", ""),
+        "Sessions": row.get("sessions", ""),
+        "Attempts": row.get("attempts", ""),
+        "Last Activity": row.get("last_activity", ""),
+        "End Reason": row.get("end_reason", ""),
+        "Parallel To": ", ".join(row.get("parallel_to") or []),
+        "Stale Tunnel": "yes" if row.get("stale_tunnel") else "",
+        "Via PSE": "yes" if row.get("via_pse") else "",
+        "Probe Public IP": row.get("probe_public_ip", ""),
+    }
+    has_site = "site_match" in row
+    s.update({
+        "Site": row.get("site", "") if has_site else "",
+        "Site Type": row.get("site_type", "") if has_site else "",
+        "Site City": row.get("site_city", "") if has_site else "",
+        "Site Region": row.get("site_region", "") if has_site else "",
+        "Site Match": row.get("site_match", "") if has_site else "",
+        "Other Sites": ", ".join(row.get("other_sites") or []) if has_site else "",
+    })
+    return s
+
+
 def generate_json(sessions: list, output_path: str, timezone_name: str) -> None:
     """Generate the JSON report from consolidated sessions.
 

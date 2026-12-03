@@ -721,14 +721,14 @@ def trace_xlsx(date):
     )
 
 
-@app.route("/search")
-@login_required
-def search():
+def _search_params():
     query = request.args.get("q", "").strip()
     by = "site" if request.args.get("by") == "site" else "user"
-    if not query:
-        return render_template("search.html", query=None, results=None, by=by)
+    return query, by
 
+
+def _search_sessions(query, by):
+    """JSON report rows matching `query` on every report day, newest first."""
     q_lower = query.lower()
     index_key = "site_names" if by == "site" else "usernames"
 
@@ -769,8 +769,65 @@ def search():
                     results.append(sess)
 
     results.sort(key=lambda s: (s.get("date", ""), s.get("session_start", "")), reverse=True)
+    return results
+
+
+@app.route("/search")
+@login_required
+def search():
+    query, by = _search_params()
+    if not query:
+        return render_template("search.html", query=None, results=None, by=by)
+    results = _search_sessions(query, by)
     return render_template("search.html", query=query, results=results, by=by,
                            has_sites=any("site_match" in r for r in results))
+
+
+_EXPORT_MIMETYPES = {
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "csv": "text/csv",
+}
+
+
+@app.route("/search/export")
+@login_required
+def search_export():
+    """The search results as one of the four report files (Excel, CSV, and
+    their `+ sites` variant), written by the daily report's own writers."""
+    query, by = _search_params()
+    fmt = request.args.get("format", "xlsx")
+    with_sites = request.args.get("sites") == "1"
+    if not query or len(query) > 256 or fmt not in _EXPORT_MIMETYPES:
+        abort(400)
+
+    # Lazy import: the generator pulls in openpyxl and the catalog code.
+    import io
+    import tempfile
+    from report_generator import (generate_csv, generate_excel, json_row_to_session)
+    from site_enrichment import SITE_COLUMNS
+
+    results = _search_sessions(query, by)
+    if with_sites and not any("site_match" in r for r in results):
+        abort(404)
+    rows = [json_row_to_session(r) for r in results]
+    columns = headers = None
+    if with_sites:
+        labels = site_labels(app.config["ZPA_CONFIG"], REPORT_COLUMNS)
+        columns = REPORT_COLUMNS + SITE_COLUMNS
+        headers = REPORT_COLUMNS + [labels[c] for c in SITE_COLUMNS]
+
+    safe_q = re.sub(r"[^A-Za-z0-9._@-]", "_", query)[:80]
+    name = f"zpa-search-{by}-{safe_q}{SITES_SUFFIX if with_sites else ''}.{fmt}"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, name)
+        writer = generate_excel if fmt == "xlsx" else generate_csv
+        writer(rows, path, columns, headers)
+        with open(path, "rb") as f:
+            body = f.read()
+    log.info("event=search_export by=%s query=%r format=%s sites=%s rows=%d client=%s",
+             by, query, fmt, with_sites, len(rows), request.remote_addr)
+    return send_file(io.BytesIO(body), as_attachment=True, download_name=name,
+                     mimetype=_EXPORT_MIMETYPES[fmt])
 
 
 # --- Main ---

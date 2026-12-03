@@ -274,6 +274,18 @@ PC (old page = every row rendered server-side):
 The gzipped body is cached in memory for the last 4 reports opened and
 rebuilt when the report file changes (regen, on-demand run).
 
+### Search export (web dashboard)
+
+The Search page lists every session of a user (or of a site) across all
+the report days. Above the results, **Excel** and **CSV** export exactly
+those rows in the daily report layout (same columns, same order, same
+formatting: the files come from the daily report's own writers), so a
+user's history can be handed over as one file. When the rows carry site
+data, **Excel + sites** and **CSV + sites** add the site columns, as in the
+enriched daily files. Rows are in the order shown on the page (newest
+first). The file name is `zpa-search-<user|site>-<query>[.sites].<xlsx|csv>`
+and every export is logged in `app.log` (`event=search_export`).
+
 ### Application log
 
 All report runs and share uploads write to a persistent log file in addition to
@@ -668,7 +680,9 @@ day can be explained); regenerating a day always uses the current catalog.
 - Report page: Site columns (in the Light, Medium and Full templates, see
   [Report page](#report-page-columns-and-large-days-web-dashboard)) plus a
   filter by site and by match outcome.
-- Search: **by site** (any part of the name; main or other sites).
+- Search: **by site** (any part of the name; main or other sites), with the
+  four exports of the results (see
+  [Search export](#search-export-web-dashboard)).
 
 ## 🔒 Dashboard Security
 

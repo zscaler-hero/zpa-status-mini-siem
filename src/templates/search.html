@@ -22,6 +22,12 @@
         {{ results|length }} sessions found for {{ "site" if by == "site" else "user" }} "{{ query }}"
     </p>
     {% if results %}
+    <div style="margin-bottom: 0.8rem;">
+        <a href="{{ url_for('search_export', q=query, by=by, format='xlsx') }}" class="btn" title="These sessions in the daily report layout">Excel</a>
+        <a href="{{ url_for('search_export', q=query, by=by, format='csv') }}" class="btn" title="These sessions in the daily report layout">CSV</a>
+        {% if has_sites %}<a href="{{ url_for('search_export', q=query, by=by, format='xlsx', sites=1) }}" class="btn" title="Standard columns plus the site columns">Excel + sites</a>
+        <a href="{{ url_for('search_export', q=query, by=by, format='csv', sites=1) }}" class="btn" title="Standard columns plus the site columns">CSV + sites</a>{% endif %}
+    </div>
     <div class="overflow-x">
     <table class="sortable">
         <thead>
