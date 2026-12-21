@@ -83,7 +83,7 @@ REPORT_COLUMNS = LEGACY_REPORT_COLUMNS + [
     "Last Activity",    # last time Bytes Rx grew
     "End Reason",       # disconnect / timeout (idle N min) / attempts / in corso
     "Parallel To",      # Track IDs of the user's rows overlapping in time
-    "Stale Tunnel",     # "yes": timed-out row still open after a newer row started
+    "Stale Tunnel",     # "yes": timed-out row left behind by a newer or still active row
     "Via PSE",          # "yes": a Private Service Edge leg was seen for the row
     "Probe Public IP",  # egress Public IP taken from the probe (PSE rows only)
 ]
@@ -630,6 +630,13 @@ def merge_sessions(sessions: list, decisions: Optional[list] = None) -> list:
     consolidated so the row reflects the full activity span (max end across
     merged segments), the total bytes, and the union of IP addresses seen.
 
+    The newest chain of the user/day is tried first. When it refuses the
+    session, the earlier chains of the same day and Device are tried too,
+    newest first (rule `earlier_track`): a device that alternates between two
+    networks (office LAN and a phone hotspot, a few minutes of flapping) or a
+    user with two devices interleaves the chains, and comparing only with the
+    newest one would start a new row at every switch.
+
     When `decisions` is a list, one dict per input session is appended with
     the outcome (merged / new_track), the rule that fired and the gap: this
     is what the debug tools show to explain the aggregation.
@@ -648,62 +655,91 @@ def merge_sessions(sessions: list, decisions: Optional[list] = None) -> list:
         return sessions
 
     merged = []
-    current = None
+    chains: list = []  # chains of the current user/day, in start order
 
     for s in sessions:
-        if current is None:
+        if not chains or s["Username"] != chains[-1]["Username"] \
+                or s["Date"] != chains[-1]["Date"]:
             note(s, "new_track", "first", "first session of the day")
-            current = _start_chain(s)
+            merged.extend(chains)
+            chains = [_start_chain(s)]
             continue
 
-        if s["Username"] != current["Username"] or s["Date"] != current["Date"]:
-            note(s, "new_track", "first", "first session of the day")
-            merged.append(current)
-            current = _start_chain(s)
-            continue
-
-        if current["Session End"] == "In corso":
-            # The chain has no DISCONNECTED yet, so there is no gap to
-            # measure: the two are concurrent. Merge only on the IP rules
-            # (two parallel tunnels of one device on one uplink), never on a
-            # blind overlap, so that a second device or network stays apart.
-            ok, rule, detail = _open_chain_decision(current, s)
-            if not ok:
-                note(s, "new_track", "chain_in_progress",
-                     "previous track has no DISCONNECTED yet (In corso) and " + detail)
-                merged.append(current)
-                current = _start_chain(s)
-                continue
-            note(s, "merged", rule, detail, 0)
+        current = chains[-1]
+        ok, rule, detail, gap_sec = _chain_decision(current, s)
+        if ok:
+            note(s, "merged", rule, detail, gap_sec)
             _absorb(current, s)
             continue
 
-        cur_end_dt = current.get("_end_dt")
-        next_start_dt = s.get("_start_dt")
-        if cur_end_dt is None or next_start_dt is None:
-            note(s, "new_track", "chain_in_progress", "missing start/end time")
-            merged.append(current)
-            current = _start_chain(s)
+        earlier = _earlier_chain_decision(chains[:-1], s)
+        if earlier is not None:
+            target, e_detail, e_gap = earlier
+            note(s, "merged", "earlier_track",
+                 f"joins earlier track {target['_session_ids'][0]}: {e_detail}; "
+                 f"newest track {current['_session_ids'][0]}: {detail}", e_gap)
+            _absorb(target, s)
             continue
-        gap_sec = (next_start_dt - cur_end_dt).total_seconds()
 
-        ok, rule, detail = _merge_decision(current, s, gap_sec)
-        if not ok:
-            burst = _attempt_burst_decision(current, s, gap_sec)
-            if burst is not None:
-                ok, rule, detail = burst
-        if not ok:
-            note(s, "new_track", rule, detail, gap_sec)
-            merged.append(current)
-            current = _start_chain(s)
-            continue
-        note(s, "merged", rule, detail, gap_sec)
-        _absorb(current, s)
+        note(s, "new_track", rule, detail, gap_sec)
+        chains.append(_start_chain(s))
 
-    if current:
-        merged.append(current)
-
+    merged.extend(chains)
     return merged
+
+
+def _chain_decision(chain: dict, s: dict) -> "tuple[bool, str, str, Optional[float]]":
+    """Merge decision of s against one chain: (merge, rule, detail, gap_s)."""
+    if chain["Session End"] == "In corso":
+        # The chain has no DISCONNECTED yet, so there is no gap to
+        # measure: the two are concurrent. Merge only on the IP rules
+        # (two parallel tunnels of one device on one uplink), never on a
+        # blind overlap, so that a second device or network stays apart.
+        ok, rule, detail = _open_chain_decision(chain, s)
+        if not ok:
+            return False, "chain_in_progress", (
+                "previous track has no DISCONNECTED yet (In corso) and " + detail), None
+        return True, rule, detail, 0.0
+
+    cur_end_dt = chain.get("_end_dt")
+    next_start_dt = s.get("_start_dt")
+    if cur_end_dt is None or next_start_dt is None:
+        return False, "chain_in_progress", "missing start/end time", None
+    gap_sec = (next_start_dt - cur_end_dt).total_seconds()
+
+    ok, rule, detail = _merge_decision(chain, s, gap_sec)
+    if not ok:
+        burst = _attempt_burst_decision(chain, s, gap_sec)
+        if burst is not None:
+            ok, rule, detail = burst
+    return ok, rule, detail, gap_sec
+
+
+def _earlier_chain_decision(chains: list, s: dict) -> "Optional[tuple[dict, str, Optional[float]]]":
+    """First earlier chain (newest first) of the same Device that accepts s.
+
+    Only chains still open or ending within the largest gap a rule accepts
+    (the attempt burst one for an attempt) are candidates; the usual rules
+    then decide. Same Device is required: two devices behind one NAT must
+    never be folded through an older chain. Returns (chain, detail, gap_s)
+    or None.
+    """
+    s_dev = s.get("Device", "")
+    s_start = s.get("_start_dt")
+    if not s_dev or s_start is None:
+        return None
+    max_gap = ATTEMPT_BURST_GAP_SECONDS if s.get("_n_attempts") else SESSION_MERGE_GAP_SECONDS
+    for chain in reversed(chains):
+        if chain.get("Device", "") != s_dev:
+            continue
+        end = chain.get("_end_dt")
+        if chain["Session End"] != "In corso" and (
+                end is None or (s_start - end).total_seconds() > max_gap):
+            continue
+        ok, rule, detail, gap_sec = _chain_decision(chain, s)
+        if ok:
+            return chain, f"{rule}, {detail}", gap_sec
+    return None
 
 
 def _open_chain_decision(current: dict, s: dict) -> "tuple[bool, str, str]":
@@ -798,8 +834,13 @@ def _annotate_tracks(rows: list, trim_stale_end: bool = False) -> None:
       (logged intervals; an open row runs to the end of time).
     - Stale Tunnel: a timed-out row that overlaps a row started after its
       last activity, i.e. the old tunnel waiting for the timeout while the
-      user already works on the new one. Two overlapping rows that both keep
-      receiving bytes are NOT stale: that is a real concurrent access.
+      user already works on the new one. Also a timed-out row that overlaps
+      a row of the same Device still receiving bytes after its last
+      activity: the new tunnel came up a few minutes before the old one went
+      quiet (activity is only seen at the 4-minute heartbeats, and network
+      flapping opens tunnels on both sides). Two overlapping rows that both
+      keep receiving bytes until their ends are NOT stale: that is a real
+      concurrent access.
     With `trim_stale_end`, a stale row ends at its last activity and the
     logged end is kept in `_logged_end`.
     """
@@ -851,8 +892,11 @@ def _annotate_tracks(rows: list, trim_stale_end: bool = False) -> None:
                     break
                 parallel[a].append(rb)
                 parallel[b].append(ra)
-                if ra["_timeout"] and rb["_start_dt"] >= ra["_last_act"]:
+                if ra["_timeout"] and (rb["_start_dt"] >= ra["_last_act"]
+                                       or _outlived_on_device(ra, rb)):
                     ra["Stale Tunnel"] = "yes"
+                if rb["_timeout"] and _outlived_on_device(rb, ra):
+                    rb["Stale Tunnel"] = "yes"
         for a, others in parallel.items():
             group[a]["Parallel To"] = ", ".join(o["Track ID"] for o in others)
         i = j
@@ -866,6 +910,14 @@ def _annotate_tracks(rows: list, trim_stale_end: bool = False) -> None:
             r["End Date"] = last.strftime("%Y-%m-%d")
             r["Duration"] = format_duration((last - r["_start_dt"]).total_seconds())
             r["_end_dt"] = last
+
+
+def _outlived_on_device(row: dict, other: dict) -> bool:
+    """`other`, overlapping `row` on the same Device, received bytes after
+    `row`'s last activity: `row` is the tunnel left behind."""
+    dev = row.get("Device", "")
+    return bool(dev) and dev == other.get("Device", "") \
+        and other["_last_act"] > row["_last_act"]
 
 
 def _format_last_activity(last: datetime, start: datetime) -> str:

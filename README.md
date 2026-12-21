@@ -864,7 +864,18 @@ If the gap exceeds 60 seconds, no merge regardless of IP commonality. If
 `TrustedNetworksNames` changes, no merge regardless of timing, except for the
 parallel tunnel case below.
 
-Three more rules:
+The candidate is compared first with the newest track of the user's day.
+
+Four more rules:
+
+- **Earlier track** (`earlier_track`): when the newest track refuses the
+  candidate, the earlier tracks of the same day and the **same Device** are
+  tried too, newest first, with the same rules (only those still open or
+  ended within the gap). Without it a device that flaps between two networks
+  (office LAN and a phone hotspot) or a user with two laptops interleaves
+  the tracks, and every switch started a new row even though the candidate
+  continued an existing one. Another device is never joined this way, even
+  behind the same NAT. See Example J.
 
 - **Parallel tunnel without Trusted Network** (`same_uplink`): a device can
   keep two ZPA tunnels up at once from the same network, and only one of
@@ -901,7 +912,7 @@ original 17 so that loaders reading by position keep working:
 | `Last Activity` | Last time the row's `Bytes Rx` grew (heartbeat or DISCONNECTED time). `Bytes Tx` grows by ~4 KB per heartbeat even towards a dead client, so it is not used. `HH:MM:SS`, prefixed by the date (`YYYY-MM-DD HH:MM:SS`) when it falls on another day than the start: an "In corso" row whose tunnel ZPA only re-authenticated (same SessionID, new `TimestampAuthentication`, no DISCONNECTED) keeps the records up to the re-authentication, often the next day. |
 | `End Reason` | `disconnect`; `disconnect (idle N min)` when nothing was received for at least one heartbeat before the end; `timeout (idle N min)` when nothing was received for 10+ minutes, i.e. the broker closed a dead tunnel (dead-peer timeout, ~16 min) and `Session End` overstates the real activity; `attempts`; `in corso`. |
 | `Parallel To` | Track IDs of the same user's rows overlapping in time. |
-| `Stale Tunnel` | `yes` on a timed-out row that overlaps a row started **after** its last activity: the old tunnel was waiting for the timeout while the user already worked on the new one (typical after a network change, e.g. home to office). Two overlapping rows that both keep receiving data are **not** stale: that is a real concurrent access and is left visible. |
+| `Stale Tunnel` | `yes` on a timed-out row that overlaps a row started **after** its last activity: the old tunnel was waiting for the timeout while the user already worked on the new one (typical after a network change, e.g. home to office). Also `yes` on a timed-out row that overlaps a row of the **same Device** still receiving data after its last activity: the new tunnel came up a few minutes before the old one went quiet (activity is only seen at the 4-minute heartbeats, and network flapping opens tunnels on both sides). Two overlapping rows that both keep receiving data until their ends, or rows of two different devices, are **not** stale: that is a real concurrent access and is left visible. |
 | `Via PSE` | `yes` when the row's Private Service Edge leg was seen: ZPA logs it as a parallel SessionID with the Service Edge version (e.g. `26.x`), dropped by `max_client_version` but used here as a "reached through the PSE" marker. |
 | `Probe Public IP` | For PSE rows (whose `PublicIP` is the client's LAN address, so no public IP and no City): the egress Public IP of the sub-5 s probe that precedes the session on the same Private IP. Its City/Country fill the row's empty `City`/`Country`. |
 
@@ -1108,6 +1119,27 @@ overlap 14:47-15:00 is not real activity: SID-I1 received nothing after
 `End Reason = timeout (idle 14 min)`, `Stale Tunnel = yes`,
 `Parallel To = SID-I2`, and with the default `trim_stale_end = true` it ends
 at 14:46 (`logged_end` 15:00 in the JSON).
+
+#### Example J: Flapping between office LAN and a phone hotspot (Earlier track)
+
+```
+SID-J1: 08:09 -> 16:06   LAN     10.20.30.40                      Trusted     last Rx 15:53
+SID-J2: 15:53 -> 15:54   hotspot 203.0.113.10 / 192.168.43.20     untrusted
+SID-J3: 15:53 -> 16:10   LAN     10.20.30.40                      Trusted     last Rx 15:57
+SID-J4: 15:54 -> 16:20   hotspot 203.0.113.10 / 192.168.43.20     untrusted   active to the end
+```
+
+Same laptop. At 15:53 it joins a phone hotspot while still on the office
+LAN, flaps between the two for a few minutes and then works on the hotspot.
+Comparing each SessionID only with the newest track gave four rows, one per
+switch, with the office apparently still in use until 16:10. Now SID-J3
+joins SID-J1 (`earlier_track`, same Private IP) and SID-J4 joins SID-J2:
+**two rows**, one per network. The office row timed out and the hotspot row
+kept receiving after its last activity, so it is `Stale Tunnel = yes` and
+with `trim_stale_end` ends at 15:57 (the hotspot row started at 15:53, before
+that, so the "started after" condition alone would miss it). On a field day
+this took the user from 6 rows to 2; on a full day of 3,000 users, 43 rows
+fewer.
 
 #### Example F: Mixed-egress workday (multiple uplinks consolidated)
 

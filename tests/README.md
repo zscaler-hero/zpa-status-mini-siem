@@ -70,7 +70,7 @@ by the suite.
 `test_aggregation_rules.py` builds synthetic records in code for each merge
 rule seen in the field (open parallel tunnels, attempt bursts, stale tunnels,
 PSE twins, concurrent devices, the parallel tunnel without Trusted Network of
-`same_uplink`) and checks that `json_row_to_session` undoes the JSON row
+`same_uplink`, network flapping and interleaved devices of `earlier_track`) and checks that `json_row_to_session` undoes the JSON row
 mapping. `test_dashboard_sidecar.py::test_search_export_matches_daily_report`
 exports every user of the fixture day from the Search page and compares the
 CSV and Excel with the daily files (needs the fixture above).

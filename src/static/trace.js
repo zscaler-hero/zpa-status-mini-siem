@@ -131,7 +131,8 @@
     trusted_network_changed: 'New track: the Trusted Network differs from the chain and the session is not on the same device and uplink (Public and Private IP) of any segment, so the segments are not merged even though the gap is within 60 s.',
     chain_in_progress: 'New track: the previous chain is still open (no DISCONNECTED yet) and the session shares neither its Public nor its Private IP on the same device and trusted network; an open chain absorbs only parallel tunnels of the same uplink.',
     attempt_burst: 'Merged: a connection attempt (no heartbeat, under 240 s, Rx under 50 KB) following other attempts from the same uplink within 20 min; the burst is one row with its attempt count.',
-    device_changed: 'New track: the session overlaps the chain but comes from another device; a concurrent access is shown, not folded.',
+    earlier_track: 'Merged into an earlier track of the same device: the newest track refused the session (another network or device came in between, e.g. a laptop flapping between the office LAN and a phone hotspot), and an earlier track of the same device, still open or ended within the gap, accepts it under the usual rules (detail shows which rule).',
+    device_changed:'New track: the session overlaps the chain but comes from another device; a concurrent access is shown, not folded.',
     no_common_ip: 'New track: gap within 60 s, but neither the Public nor the Private IP matches any segment of the chain and there is no overlap.'
   };
 

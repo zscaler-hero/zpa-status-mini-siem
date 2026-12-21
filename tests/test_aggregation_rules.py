@@ -194,6 +194,67 @@ def test_same_uplink_needs_the_same_device():
     assert len(rows) == 2 and decisions[1]["rule"] == "trusted_network_changed"
 
 
+def test_flapping_between_two_networks_rejoins_the_earlier_track():
+    """Office LAN all day; at 14:53 the device also joins a phone hotspot
+    and flaps between the two for a few minutes, then works on the hotspot.
+    Each network keeps one row, and the office one is the tunnel left
+    behind: the hotspot row started before its last activity, so only the
+    "still active on the same device" condition marks it stale."""
+    office = dict(pub=LAN, priv=LAN, tn=("Corp",))
+    recs = (session("O1", at(7, 9), at(15, 7), rx_until=at(14, 53), **office)
+            + session("H1", at(14, 53, 15), at(14, 54, 4))
+            + session("O2", at(14, 53, 39), at(15, 10, 32), rx_until=at(14, 57, 39), **office)
+            + session("H2", at(14, 54, 4), at(15, 20, 34)))
+    rows, decisions = build(recs, trim_stale_end=True)
+    assert len(rows) == 2
+    o, h = rows
+    assert o["Track ID"] == "O1" and o["Sessions"] == 2
+    assert h["Track ID"] == "H1" and h["Sessions"] == 2
+    rules = {d["sid"]: d["rule"] for d in decisions}
+    assert rules["O2"] == "earlier_track" and rules["H2"] == "same_public_ip"
+    assert "joins earlier track O1" in next(d["detail"] for d in decisions if d["sid"] == "O2")
+    assert o["End Reason"].startswith("timeout (idle ")
+    assert o["Stale Tunnel"] == "yes" and o["Session End"] == o["Last Activity"] == "15:57:39"
+    assert h["Stale Tunnel"] == "" and h["End Reason"] == "disconnect"
+
+
+def test_two_interleaved_devices_keep_one_row_each():
+    """A second laptop's row between two sessions of the first one must not
+    split the first laptop's row."""
+    a1 = session("A1", at(8, 0), at(11, 0))
+    b = session("B", at(10, 0), at(13, 0), pub="198.51.100.20", priv="192.168.9.9",
+                host="LT-0002")
+    a2 = session("A2", at(10, 59, 30), at(14, 0))
+    rows, decisions = build(a1 + b + a2)
+    assert [r["Track ID"] for r in rows] == ["A1", "B"]
+    assert rows[0]["Sessions"] == 2 and rows[0]["Session End"] == "15:00:00"
+    assert decisions[2]["rule"] == "earlier_track"
+
+
+def test_earlier_track_needs_the_same_device():
+    """Two devices behind one NAT: the third session shares the first one's
+    Public IP but comes from another device, so it stays apart."""
+    a = session("A", at(8, 0), at(11, 0))
+    b = session("B", at(9, 0), at(12, 0), pub="198.51.100.20", priv="192.168.9.9",
+                host="LT-0002")
+    c = session("C", at(10, 0), at(12, 0), priv="192.168.1.77", host="LT-0003")
+    rows, decisions = build(a + b + c)
+    assert len(rows) == 3
+    assert decisions[2]["rule"] == "device_changed"
+
+
+def test_activity_on_another_device_does_not_make_a_row_stale():
+    """The timed-out row on LT-0001 overlaps LT-0002, which keeps receiving
+    after it went quiet but started before: two devices, not a tunnel left
+    behind."""
+    a = session("A", at(9, 0), at(10, 0), rx_until=at(9, 40))
+    b = session("B", at(9, 30), at(11, 0), pub="198.51.100.20", priv="192.168.9.9",
+                host="LT-0002")
+    rows, _ = build(a + b)
+    assert rows[0]["End Reason"].startswith("timeout (idle ")
+    assert all(r["Stale Tunnel"] == "" for r in rows)
+
+
 def test_pse_session_gets_probe_egress_and_twin_flag():
     start = at(8, 0, 54)
     probe_end = at(8, 0, 49) + timedelta(milliseconds=500)
