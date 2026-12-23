@@ -108,7 +108,11 @@ systemd units, application log).
 
 ### Health check and report management
 
-After installation, the `zpa-siem-ctl` command is available system-wide:
+After installation, the `zpa-siem-ctl` command is available system-wide. It is
+installed in `/usr/local/bin/` with a link in `/usr/bin/`, because `sudo` on
+RHEL resets `PATH` to `secure_path`, which leaves `/usr/local/bin` out (an
+installation made before the link answers `sudo: zpa-siem-ctl: command not
+found`: run `/usr/local/bin/zpa-siem-ctl` directly, or rerun `install.sh`):
 
 ```bash
 # Check for missing reports (days with logs but no report)

@@ -383,6 +383,9 @@ for section in c.sections():
         echo
         if command -v zpa-siem-ctl &>/dev/null; then
             success "CLI tool: zpa-siem-ctl installed"
+            if [ ! -x /usr/bin/zpa-siem-ctl ]; then
+                warn "  not in sudo's PATH: use sudo /usr/local/bin/zpa-siem-ctl, or rerun install.sh"
+            fi
         else
             warn "CLI tool: zpa-siem-ctl not found in PATH"
         fi
@@ -441,6 +444,9 @@ for section in c.sections():
         rm -f /etc/logrotate.d/zpa
         rm -f /etc/logrotate.d/zpa-siem-app
         rm -f /usr/local/bin/zpa-siem-ctl
+        if [ "$(readlink /usr/bin/zpa-siem-ctl 2>/dev/null)" = /usr/local/bin/zpa-siem-ctl ]; then
+            rm -f /usr/bin/zpa-siem-ctl
+        fi
         if [ "$KEEP_SITES" = true ]; then
             find "$INSTALL_DIR" -mindepth 1 -maxdepth 1 ! -name sites -exec rm -rf {} +
             info "Site catalog kept in $SITES_DIR."
@@ -1061,6 +1067,14 @@ if [ "$CONFIGURE_ONLY" = false ]; then
 exec /opt/zpa-siem/venv/bin/python3 /opt/zpa-siem/zpa_siem_ctl.py "$@"
 CTLEOF
     chmod +x /usr/local/bin/zpa-siem-ctl
+    # sudo on RHEL resets PATH to secure_path (/sbin:/bin:/usr/sbin:/usr/bin),
+    # without /usr/local/bin: the link makes `sudo zpa-siem-ctl` work.
+    if [ -e /usr/bin/zpa-siem-ctl ] && [ ! -L /usr/bin/zpa-siem-ctl ]; then
+        warn "/usr/bin/zpa-siem-ctl exists and is not a link: left untouched."
+        warn "  With sudo use the full path: sudo /usr/local/bin/zpa-siem-ctl"
+    else
+        ln -sfn /usr/local/bin/zpa-siem-ctl /usr/bin/zpa-siem-ctl
+    fi
     success "CLI tool installed: zpa-siem-ctl"
 
     # ---------- 5. HTTPS certificates (T017) ----------
